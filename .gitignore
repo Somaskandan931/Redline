@@ -1,0 +1,59 @@
+# =========================
+# Python
+# =========================
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.egg-info/
+.env
+.venv/
+venv/
+.env.*
+
+# =========================
+# Model artifacts
+# =========================
+model/
+*.pt
+*.pth
+*.bin
+*.h5
+*.ckpt
+*.onnx
+*.zip
+
+# =========================
+# Data (raw & processed)
+# =========================
+data/IHQID-1mg/
+data/IHQID-WebMD/
+data/*.csv
+data/*.pdf
+data/*.parquet
+data/raw/
+data/processed/
+
+# =========================
+# Logs & outputs
+# =========================
+logs/
+*.log
+outputs/
+results/
+test_results.json
+
+# =========================
+# IDE / OS
+# =========================
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# =========================
+# Secrets (VERY IMPORTANT)
+# =========================
+*.env
+*.key
+*.pem

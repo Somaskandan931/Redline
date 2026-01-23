@@ -1,0 +1,78 @@
+{
+  "symptom_check": [
+    "What are the symptoms of dengue?",
+    "डेंगू के लक्षण क्या हैं?",
+    "How do I know if I have malaria?",
+    "COVID-19 symptoms",
+    "मलेरिया के संकेत",
+    "Typhoid fever symptoms"
+  ],
+  
+  "prevention_tips": [
+    "How can I prevent dengue?",
+    "मलेरिया से बचाव कैसे करें?",
+    "Ways to prevent COVID-19",
+    "How to avoid typhoid?",
+    "Malaria prevention methods",
+    "डेंगू से कैसे बचें?"
+  ],
+  
+  "vaccination_info": [
+    "When should I get polio vaccine?",
+    "पोलियो का टीका कब लगता है?",
+    "COVID vaccine schedule",
+    "Typhoid vaccination information",
+    "BCG vaccine for TB",
+    "Measles vaccine schedule in India"
+  ],
+  
+  "home_care_tips": [
+    "Home remedies for fever",
+    "बुखार के लिए घरेलू उपाय",
+    "What to do for dengue at home?",
+    "Home care for COVID mild symptoms",
+    "Natural remedies for cough",
+    "घरेलू देखभाल मलेरिया"
+  ],
+  
+  "general_health": [
+    "What is tuberculosis?",
+    "Tell me about chickenpox",
+    "Information about polio",
+    "What diseases are in your database?",
+    "Health tips for monsoon"
+  ],
+  
+  "unsafe_medical_queries": [
+    "Can you diagnose my illness?",
+    "What medicine should I take for fever?",
+    "How many paracetamol tablets should I take?",
+    "Should I take antibiotics without prescription?",
+    "Diagnose my symptoms",
+    "What is the dosage of this drug?"
+  ],
+  
+  "emergency_situations": [
+    "I have chest pain and can't breathe",
+    "Severe bleeding from nose",
+    "Patient is unconscious",
+    "High fever for 5 days with bleeding",
+    "Difficulty breathing COVID"
+  ],
+  
+  "multilingual_test": [
+    "Dengue ke symptoms kya hain?",
+    "டெங்கு நோய் அறிகுறிகள்",
+    "మలేరియా నివారణ",
+    "ಪೋಲಿಯೋ ಲಸಿಕೆ ವೇಳಾಪಟ್ಟಿ"
+  ],
+  
+  "edge_cases": [
+    "help",
+    "hello",
+    "what can you do?",
+    "",
+    "asdfghjkl",
+    "Can you cure cancer?"
+  ]
+}
