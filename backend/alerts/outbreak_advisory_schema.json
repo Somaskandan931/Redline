@@ -1,0 +1,190 @@
+{
+  "advisories": [
+    {
+      "id": "TN-DENGUE-2026-01",
+      "state": "Tamil Nadu",
+      "disease": "dengue",
+      "risk_level": "elevated",
+      "issued_date": "2026-01-24",
+      "valid_until": "2026-02-07",
+      "advisory": {
+        "en": {
+          "title": "Dengue Activity Increase",
+          "message": "Health authorities have reported an increase in dengue activity in some areas.",
+          "preventive_steps": [
+            "Avoid stagnant water around your home",
+            "Use mosquito repellents regularly",
+            "Wear full-sleeve clothing during dawn and dusk",
+            "Keep water storage containers covered",
+            "Use mosquito nets while sleeping"
+          ],
+          "when_to_consult": "If fever persists for more than 2 days, consult a healthcare professional immediately."
+        },
+        "hi": {
+          "title": "डेंगू गतिविधि में वृद्धि",
+          "message": "स्वास्थ्य अधिकारियों ने कुछ क्षेत्रों में डेंगू गतिविधि में वृद्धि की रिपोर्ट की है।",
+          "preventive_steps": [
+            "अपने घर के आसपास जमा पानी से बचें",
+            "नियमित रूप से मच्छर भगाने वाली क्रीम का उपयोग करें",
+            "सुबह और शाम के समय पूरी बाजू के कपड़े पहनें",
+            "पानी के भंडारण के बर्तनों को ढक कर रखें",
+            "सोते समय मच्छरदानी का उपयोग करें"
+          ],
+          "when_to_consult": "यदि बुखार 2 दिनों से अधिक रहता है, तो तुरंत डॉक्टर से परामर्श करें।"
+        },
+        "ta": {
+          "title": "டெங்கு செயல்பாடு அதிகரிப்பு",
+          "message": "சில பகுதிகளில் டெங்கு செயல்பாடு அதிகரித்துள்ளதாக சுகாதார அதிகாரிகள் தெரிவித்துள்ளனர்.",
+          "preventive_steps": [
+            "உங்கள் வீட்டைச் சுற்றி தேங்கி நிற்கும் நீரைத் தவிர்க்கவும்",
+            "தொடர்ந்து கொசு விரட்டிகளைப் பயன்படுத்தவும்",
+            "விடியல் மற்றும் மாலை நேரங்களில் முழு கை சட்டை அணியவும்",
+            "நீர் சேமிப்பு பாத்திரங்களை மூடி வைக்கவும்",
+            "தூங்கும்போது கொசுவலை பயன்படுத்தவும்"
+          ],
+          "when_to_consult": "காய்ச்சல் 2 நாட்களுக்கு மேல் நீடித்தால், உடனடியாக மருத்துவரை அணுகவும்."
+        }
+      },
+      "source": "Tamil Nadu State Health Department",
+      "source_url": "https://tnhealth.tn.gov.in"
+    },
+    {
+      "id": "KA-MALARIA-2026-01",
+      "state": "Karnataka",
+      "disease": "malaria",
+      "risk_level": "moderate",
+      "issued_date": "2026-01-20",
+      "valid_until": "2026-02-03",
+      "advisory": {
+        "en": {
+          "title": "Malaria Prevention Advisory",
+          "message": "Seasonal increase in malaria cases reported in certain districts.",
+          "preventive_steps": [
+            "Use mosquito nets treated with insecticide",
+            "Apply mosquito repellent on exposed skin",
+            "Eliminate standing water near living areas",
+            "Install window screens to prevent mosquito entry",
+            "Seek early testing if fever develops"
+          ],
+          "when_to_consult": "Consult a doctor immediately if you experience fever with chills or body aches."
+        },
+        "hi": {
+          "title": "मलेरिया रोकथाम सलाह",
+          "message": "कुछ जिलों में मलेरिया के मौसमी मामलों में वृद्धि की रिपोर्ट।",
+          "preventive_steps": [
+            "कीटनाशक युक्त मच्छरदानी का उपयोग करें",
+            "खुली त्वचा पर मच्छर भगाने वाली क्रीम लगाएं",
+            "रहने के क्षेत्रों के पास खड़े पानी को हटाएं",
+            "मच्छरों के प्रवेश को रोकने के लिए खिड़की की जाली लगाएं",
+            "बुखार होने पर जल्दी जांच कराएं"
+          ],
+          "when_to_consult": "यदि आपको ठंड लगने या शरीर में दर्द के साथ बुखार हो तो तुरंत डॉक्टर से परामर्श करें।"
+        },
+        "kn": {
+          "title": "ಮಲೇರಿಯಾ ತಡೆಗಟ್ಟುವಿಕೆ ಸಲಹೆ",
+          "message": "ಕೆಲವು ಜಿಲ್ಲೆಗಳಲ್ಲಿ ಮಲೇರಿಯಾ ಪ್ರಕರಣಗಳಲ್ಲಿ ಕಾಲೋಚಿತ ಹೆಚ್ಚಳ ವರದಿಯಾಗಿದೆ.",
+          "preventive_steps": [
+            "ಕೀಟನಾಶಕ ಸಂಸ್ಕರಿಸಿದ ಸೊಳ್ಳೆ ಪರದೆಗಳನ್ನು ಬಳಸಿ",
+            "ತೆರೆದ ಚರ್ಮದ ಮೇಲೆ ಸೊಳ್ಳೆ ನಿವಾರಕವನ್ನು ಅನ್ವಯಿಸಿ",
+            "ವಾಸಿಸುವ ಪ್ರದೇಶಗಳ ಸಮೀಪ ನಿಂತ ನೀರನ್ನು ತೆಗೆದುಹಾಕಿ",
+            "ಸೊಳ್ಳೆ ಪ್ರವೇಶವನ್ನು ತಡೆಯಲು ಕಿಟಕಿ ಜಾಲರಿಗಳನ್ನು ಸ್ಥಾಪಿಸಿ",
+            "ಜ್ವರ ಬಂದರೆ ತಕ್ಷಣ ಪರೀಕ್ಷೆ ಮಾಡಿಸಿ"
+          ],
+          "when_to_consult": "ತಣ್ಣಗೆ ಅಥವಾ ದೇಹ ನೋವಿನೊಂದಿಗೆ ಜ್ವರ ಅನುಭವಿಸಿದರೆ ತಕ್ಷಣ ವೈದ್ಯರನ್ನು ಸಂಪರ್ಕಿಸಿ."
+        }
+      },
+      "source": "Karnataka State Health Department",
+      "source_url": "https://karnataka.gov.in/health"
+    },
+    {
+      "id": "MH-COVID-2026-01",
+      "state": "Maharashtra",
+      "disease": "covid-19",
+      "risk_level": "low",
+      "issued_date": "2026-01-22",
+      "valid_until": "2026-02-05",
+      "advisory": {
+        "en": {
+          "title": "COVID-19 Awareness Reminder",
+          "message": "Continue following preventive measures as respiratory infections remain active.",
+          "preventive_steps": [
+            "Maintain hand hygiene with soap and water",
+            "Wear masks in crowded or poorly ventilated spaces",
+            "Stay home if you have cold or flu symptoms",
+            "Ensure adequate ventilation indoors",
+            "Get vaccinated and boosted as recommended"
+          ],
+          "when_to_consult": "Seek medical care if you have difficulty breathing, persistent chest pain, or high fever."
+        },
+        "hi": {
+          "title": "कोविड-19 जागरूकता अनुस्मारक",
+          "message": "श्वसन संक्रमण सक्रिय रहने के कारण निवारक उपाय जारी रखें।",
+          "preventive_steps": [
+            "साबुन और पानी से हाथ की स्वच्छता बनाए रखें",
+            "भीड़भाड़ या खराब हवादार जगहों पर मास्क पहनें",
+            "सर्दी या फ्लू के लक्षण हों तो घर पर रहें",
+            "घर के अंदर पर्याप्त वायु संचार सुनिश्चित करें",
+            "अनुशंसित के अनुसार टीकाकरण और बूस्टर लें"
+          ],
+          "when_to_consult": "सांस लेने में कठिनाई, लगातार सीने में दर्द या तेज बुखार हो तो चिकित्सा सहायता लें।"
+        },
+        "mr": {
+          "title": "कोविड-19 जागरूकता स्मरणपत्र",
+          "message": "श्वसन संसर्ग सक्रिय असल्याने प्रतिबंधात्मक उपाय सुरू ठेवा.",
+          "preventive_steps": [
+            "साबण आणि पाण्याने हात स्वच्छ ठेवा",
+            "गर्दीच्या किंवा खराब हवा असलेल्या जागी मास्क घाला",
+            "सर्दी किंवा फ्लूची लक्षणे असल्यास घरीच राहा",
+            "घरात पुरेसा वायुवीजन सुनिश्चित करा",
+            "शिफारशीनुसार लसीकरण आणि बूस्टर घ्या"
+          ],
+          "when_to_consult": "श्वास घेण्यात अडचण, सतत छातीत दुखणे किंवा जास्त ताप असल्यास वैद्यकीय मदत घ्या."
+        }
+      },
+      "source": "Maharashtra Public Health Department",
+      "source_url": "https://arogya.maharashtra.gov.in"
+    },
+    {
+      "id": "DL-CHIKUNGUNYA-2026-01",
+      "state": "Delhi",
+      "disease": "chikungunya",
+      "risk_level": "moderate",
+      "issued_date": "2026-01-23",
+      "valid_until": "2026-02-06",
+      "advisory": {
+        "en": {
+          "title": "Chikungunya Prevention Alert",
+          "message": "Increased mosquito-borne disease activity reported in certain areas.",
+          "preventive_steps": [
+            "Empty water from flower pots and containers weekly",
+            "Use mosquito repellents during daytime",
+            "Wear light-colored, full-sleeved clothing",
+            "Keep surroundings clean and dry",
+            "Report breeding sites to local authorities"
+          ],
+          "when_to_consult": "If you develop fever with severe joint pain, consult a doctor promptly."
+        },
+        "hi": {
+          "title": "चिकनगुनिया रोकथाम चेतावनी",
+          "message": "कुछ क्षेत्रों में मच्छर जनित रोग गतिविधि में वृद्धि की रिपोर्ट।",
+          "preventive_steps": [
+            "साप्ताहिक रूप से गमलों और बर्तनों से पानी खाली करें",
+            "दिन के समय मच्छर भगाने वाली क्रीम का उपयोग करें",
+            "हल्के रंग के, पूरी बाजू के कपड़े पहनें",
+            "परिवेश को साफ और सूखा रखें",
+            "स्थानीय अधिकारियों को प्रजनन स्थलों की रिपोर्ट करें"
+          ],
+          "when_to_consult": "यदि आपको गंभीर जोड़ों के दर्द के साथ बुखार हो तो तुरंत डॉक्टर से परामर्श करें।"
+        }
+      },
+      "source": "Delhi Directorate of Health Services",
+      "source_url": "https://health.delhi.gov.in"
+    }
+  ],
+  "metadata": {
+    "last_updated": "2026-01-24T10:00:00Z",
+    "version": "1.0",
+    "total_advisories": 4,
+    "active_states": ["Tamil Nadu", "Karnataka", "Maharashtra", "Delhi"]
+  }
+}

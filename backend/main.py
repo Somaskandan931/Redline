@@ -29,6 +29,8 @@ from backend.safety_handlers import (
     UnknownDiseaseHandler
 )
 from backend.command_handler import CommandHandler
+from backend.alerts.outbreak_engine import OutbreakAlertEngine
+from backend.alerts.alert_dispatcher import AlertDispatcher
 
 # Configure logging
 logging.basicConfig(
@@ -782,47 +784,81 @@ bot_components = {}
 hybrid_generator: Optional[HybridHealthResponseGenerator] = None
 kb = None
 original_generator = None
+outbreak_engine: Optional[OutbreakAlertEngine] = None
+alert_dispatcher: Optional[AlertDispatcher] = None
 
-
-@app.on_event("startup")
-async def startup_event():
+@app.on_event( "startup" )
+async def startup_event () :
     """Initialize bot components on startup"""
-    global hybrid_generator, kb, original_generator
+    global hybrid_generator, kb, original_generator, outbreak_engine, alert_dispatcher
 
-    logger.info("🚀 Starting Redline Health Bot API...")
+    logger.info( "🚀 Starting Redline Health Bot API..." )
 
-    try:
+    try :
         # -------- Load Knowledge Base --------
-        kb_path = os.getenv("KB_PATH")
-        if not kb_path:
-            raise RuntimeError("KB_PATH not set in environment")
+        kb_path = os.getenv( "KB_PATH" )
+        if not kb_path :
+            raise RuntimeError( "KB_PATH not set in environment" )
 
-        kb = HealthKnowledgeBase(kb_path)
-        logger.info(f"✅ Knowledge Base loaded from {kb_path}")
+        kb = HealthKnowledgeBase( kb_path )
+        logger.info( f"✅ Knowledge Base loaded from {kb_path}" )
 
         # -------- Load Local IndicBERT Model --------
-        model_path = os.getenv("MODEL_PATH")
-        if not model_path:
-            raise RuntimeError("MODEL_PATH not set in environment")
+        model_path = os.getenv( "MODEL_PATH" )
+        if not model_path :
+            raise RuntimeError( "MODEL_PATH not set in environment" )
 
         original_generator = OriginalHealthResponseGenerator(
             model_path=model_path,
             kb=kb
         )
-        logger.info(f"✅ IndicBERT model loaded from {model_path}")
+        logger.info( f"✅ IndicBERT model loaded from {model_path}" )
 
         # -------- Initialize Hybrid Generator --------
         hybrid_generator = HybridHealthResponseGenerator(
             kb=kb,
             original_generator=original_generator
         )
-        logger.info("✅ HybridHealthResponseGenerator initialized")
+        logger.info( "✅ HybridHealthResponseGenerator initialized" )
 
-    except Exception as e:
-        logger.exception("❌ Failed to initialize bot components")
+        # -------- NEW: Initialize Outbreak Alert System --------
+        advisory_path = os.getenv(
+            "ADVISORY_STORE_PATH",
+            "backend/alerts/advisory_store.json"
+        )
+        outbreak_engine = OutbreakAlertEngine( advisory_path )
+        logger.info( "✅ OutbreakAlertEngine initialized" )
+
+        alert_dispatcher = AlertDispatcher(
+            preferences_file=os.getenv(
+                "ALERT_PREFERENCES_PATH",
+                "data/user_alert_preferences.json"
+            )
+        )
+        logger.info( "✅ AlertDispatcher initialized" )
+
+    except Exception as e :
+        logger.exception( "❌ Failed to initialize bot components" )
         hybrid_generator = None
+        outbreak_engine = None
+        alert_dispatcher = None
 
-    logger.info(f"✅ Groq Integration: {'ENABLED' if GroqConfig.USE_GROQ else 'DISABLED'}")
+    logger.info( f"✅ Groq Integration: {'ENABLED' if GroqConfig.USE_GROQ else 'DISABLED'}" )
+    logger.info( f"✅ Outbreak Alerts: {'ENABLED' if outbreak_engine else 'DISABLED'}" )
+
+
+# Add new endpoint for alert management
+@app.get( "/alerts/stats" )
+async def get_alert_stats () :
+    """Get outbreak alert statistics (admin endpoint)"""
+    if not outbreak_engine or not alert_dispatcher :
+        raise HTTPException( status_code=503, detail="Alert system not initialized" )
+
+    return {
+        "outbreak_stats" : outbreak_engine.get_advisory_stats(),
+        "dispatcher_stats" : alert_dispatcher.get_stats(),
+        "timestamp" : datetime.now().isoformat()
+    }
 
 
 @app.get("/")
@@ -863,7 +899,7 @@ async def send_telegram_message(chat_id: int, text: str):
 
 @app.post( "/webhook" )
 async def telegram_webhook ( request: Request ) :
-    """Enhanced webhook handler with comprehensive query processing"""
+    """Enhanced webhook handler with outbreak alert support"""
     try :
         update = await request.json()
         logger.info( f"Received webhook update: {update}" )
@@ -879,7 +915,115 @@ async def telegram_webhook ( request: Request ) :
         if not text :
             return {"ok" : True}
 
-        # ========== NEW: Command Handling ==========
+        # ========== NEW: Outbreak Alert Commands ==========
+        if text.lower().startswith( '/enablealerts' ) :
+            if not alert_dispatcher or not outbreak_engine :
+                reply = "⚠️ Alert system is currently unavailable. Please try again later."
+                await send_telegram_message( chat_id, reply )
+                return {"ok" : True}
+
+            # Extract state from command
+            parts = text.split( maxsplit=1 )
+            if len( parts ) < 2 :
+                reply = (
+                    "ℹ️ *Enable Outbreak Alerts*\n\n"
+                    "*Usage:*\n"
+                    "`/enablealerts <Your State>`\n\n"
+                    "*Example:*\n"
+                    "`/enablealerts Tamil Nadu`\n\n"
+                    "*Available states:*\n"
+                    "Tamil Nadu, Karnataka, Maharashtra, Delhi, Kerala, "
+                    "Andhra Pradesh, Telangana, West Bengal, Gujarat, Rajasthan, etc.\n\n"
+                    "💡 Type your state name after the command."
+                )
+                await send_telegram_message( chat_id, reply )
+                return {"ok" : True}
+
+            state = parts[1].strip()
+            result = alert_dispatcher.enable_alerts(
+                user_id=telegram_user_id,
+                state=state,
+                language='en'  # TODO: Detect from user preferences
+            )
+
+            reply = result['message']
+
+            # If successful and there's an active advisory, send it immediately
+            if result['success'] :
+                advisory = outbreak_engine.get_advisory_for_state(
+                    result['state'],
+                    language='en'
+                )
+                if advisory :
+                    alert_message = outbreak_engine.format_alert_message(
+                        advisory,
+                        language='en'
+                    )
+                    reply += f"\n\n📢 *Current Advisory:*\n\n{alert_message}"
+                    alert_dispatcher.update_last_alert( telegram_user_id )
+
+            await send_telegram_message( chat_id, reply )
+            logger.info( f"✅ Alert subscription processed for user {telegram_user_id}" )
+            return {"ok" : True}
+
+        if text.lower().startswith( '/stopalerts' ) :
+            if not alert_dispatcher :
+                reply = "⚠️ Alert system is currently unavailable."
+                await send_telegram_message( chat_id, reply )
+                return {"ok" : True}
+
+            result = alert_dispatcher.disable_alerts(
+                user_id=telegram_user_id,
+                language='en'
+            )
+
+            await send_telegram_message( chat_id, result['message'] )
+            logger.info( f"✅ Alerts disabled for user {telegram_user_id}" )
+            return {"ok" : True}
+
+        if text.lower().startswith( '/alertstatus' ) :
+            if not alert_dispatcher or not outbreak_engine :
+                reply = "⚠️ Alert system is currently unavailable."
+                await send_telegram_message( chat_id, reply )
+                return {"ok" : True}
+
+            prefs = alert_dispatcher.get_user_preferences( telegram_user_id )
+
+            if not prefs or not prefs.get( 'alerts_enabled' ) :
+                reply = (
+                    "ℹ️ *Outbreak Alert Status*\n\n"
+                    "Status: ❌ Disabled\n\n"
+                    "To enable alerts:\n"
+                    "`/enablealerts <Your State>`\n\n"
+                    "Example: `/enablealerts Tamil Nadu`"
+                )
+            else :
+                state = prefs['state']
+                enabled_date = datetime.fromisoformat( prefs['enabled_date'] ).strftime( '%Y-%m-%d' )
+                last_alert = prefs.get( 'last_alert_sent' )
+                last_alert_str = (
+                    datetime.fromisoformat( last_alert ).strftime( '%Y-%m-%d %H:%M' )
+                    if last_alert else "None yet"
+                )
+
+                # Check for active advisory
+                advisory = outbreak_engine.get_advisory_for_state( state )
+                advisory_status = "📢 Active" if advisory else "✅ No current advisories"
+
+                reply = (
+                    f"ℹ️ *Outbreak Alert Status*\n\n"
+                    f"Status: ✅ Enabled\n"
+                    f"State: {state}\n"
+                    f"Enabled since: {enabled_date}\n"
+                    f"Last alert: {last_alert_str}\n"
+                    f"Current advisory: {advisory_status}\n\n"
+                    f"To disable: `/stopalerts`"
+                )
+
+            await send_telegram_message( chat_id, reply )
+            return {"ok" : True}
+
+        # ========== Existing Command Handling ==========
         if CommandHandler.is_command( text ) :
             if text.lower() == '/clear' :
                 if hybrid_generator :
@@ -892,7 +1036,7 @@ async def telegram_webhook ( request: Request ) :
                 await send_telegram_message( chat_id, reply )
                 return {"ok" : True}
 
-        # ========== NEW: Basic Greetings ==========
+        # ========== Basic Greetings ==========
         greeting_response = CommandHandler.handle_basic_greeting( text, 'en' )
         if greeting_response :
             await send_telegram_message( chat_id, greeting_response )
@@ -909,7 +1053,7 @@ async def telegram_webhook ( request: Request ) :
             await send_telegram_message( chat_id, reply )
             return {"ok" : True}
 
-        # ========== NEW: Enhanced Safety Check ==========
+        # ========== Enhanced Safety Check ==========
         safety_checker = EnhancedSafetyChecker()
         is_unsafe, unsafe_type = safety_checker.is_unsafe_query( text )
 
@@ -919,7 +1063,7 @@ async def telegram_webhook ( request: Request ) :
             logger.warning( f"⚠️ SAFETY ALERT - User {telegram_user_id}: {unsafe_type}" )
             return {"ok" : True}
 
-        # ========== Model Prediction (your existing code) ==========
+        # ========== Model Prediction ==========
         try :
             prediction = original_generator.predict( text )
 
@@ -944,7 +1088,7 @@ async def telegram_webhook ( request: Request ) :
             await send_telegram_message( chat_id, reply )
             return {"ok" : True}
 
-        # ========== NEW: Treatment Query Blocking ==========
+        # ========== Treatment Query Blocking ==========
         blocker = TreatmentBlocker()
         if blocker.is_treatment_query( text, intent ) :
             extractor = original_generator.entity_extractor
@@ -956,7 +1100,7 @@ async def telegram_webhook ( request: Request ) :
             logger.info( f"🚫 Blocked treatment query for disease: {disease}" )
             return {"ok" : True}
 
-        # ========== NEW: Ambiguous Query Handling ==========
+        # ========== Ambiguous Query Handling ==========
         ambiguous_handler = AmbiguousQueryHandler()
         if ambiguous_handler.is_ambiguous( text, confidence ) :
             reply = ambiguous_handler.get_clarification_request( text, 'en' )
@@ -965,7 +1109,7 @@ async def telegram_webhook ( request: Request ) :
             logger.info( f"❓ Ambiguous query: '{text}'" )
             return {"ok" : True}
 
-        # ========== NEW: Unknown Disease Handling ==========
+        # ========== Unknown Disease Handling ==========
         extractor = original_generator.entity_extractor
         all_diseases = extractor.extract_all_diseases( text )
         primary_disease = all_diseases[0] if all_diseases else None
@@ -978,7 +1122,7 @@ async def telegram_webhook ( request: Request ) :
             logger.info( f"ℹ️ Unknown disease query: {primary_disease}" )
             return {"ok" : True}
 
-        # ========== Generate AI Response (your existing code) ==========
+        # ========== Generate AI Response ==========
         try :
             reply = await hybrid_generator.generate_response(
                 intent=intent,
