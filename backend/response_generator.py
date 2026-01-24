@@ -284,7 +284,7 @@ class OriginalHealthResponseGenerator :
         label_to_intent = {
             'disease' : 'symptom_check',
             'symptom_check' : 'symptom_check',
-            'drug' : 'drug_info',
+            'drug' : 'vaccination_info',  # ⭐ CHANGED: was 'drug_info'
             'treatment' : 'treatment',
             'treatment plan' : 'treatment',
             'other' : 'general_info',
@@ -303,8 +303,18 @@ class OriginalHealthResponseGenerator :
         if is_unsafe :
             return self._handle_unsafe_query( detected_lang )
 
-        # CRITICAL SAFETY: Block treatment intent
-        if intent == "treatment" or predicted_label == "treatment" :
+        # ⭐ IMPORTANT: Check for vaccination query BEFORE blocking treatment
+        text_lower = user_input.lower()
+        vaccine_keywords = [
+            'vaccine', 'vaccination', 'immunization', 'immunize', 'shot',
+            'dose', 'vaccinate', 'vax', 'jab', 'booster',
+            'टीका', 'தடுப்பூசி', 'వ్యాక్సిన్', 'ಲಸಿಕೆ', 'വാക്സിൻ'
+        ]
+
+        is_vaccine_query = any( vax in text_lower for vax in vaccine_keywords )
+
+        # CRITICAL SAFETY: Block treatment intent (but NOT vaccination)
+        if not is_vaccine_query and (intent == "treatment" or predicted_label == "treatment") :
             return self._safe_treatment_block( detected_lang )
 
         # Extract disease entity (FIXED: never returns "disease")
@@ -378,6 +388,18 @@ class OriginalHealthResponseGenerator :
             if len( requested_fields ) > 1 and hasattr( self.kb, 'get_disease_info_multi' ) :
                 return self.kb.get_disease_info_multi( disease, requested_fields, confidence )
 
+        # ⭐ NEW: Check if it's a vaccine query BEFORE mapping intent
+        text_lower = user_query.lower()
+        vaccine_keywords = [
+            'vaccine', 'vaccination', 'immunization', 'immunize',
+            'shot', 'dose', 'vaccinate', 'vax', 'jab', 'booster',
+            'टीका', 'தடுப்பூசி', 'వ్యాక్సిన్', 'ಲಸಿಕೆ', 'വാക്സിൻ'
+        ]
+
+        if any( vax in text_lower for vax in vaccine_keywords ) :
+            logger.info( f"✅ Vaccine query detected in KB lookup - using vaccination field" )
+            return self.kb.get_disease_info( disease, 'vaccination', confidence=confidence )
+
         # CRITICAL: Never map to 'treatment'
         intent_to_kb_field = {
             'symptom_check' : 'symptoms',
@@ -392,7 +414,6 @@ class OriginalHealthResponseGenerator :
 
         # Pass confidence to KB for safety filtering
         return self.kb.get_disease_info( disease, kb_field, confidence=confidence )
-
     def _format_kb_response ( self, kb_info: str, intent: str, disease: str,
                               lang: str, confidence: float ) -> str :
         """Format KB information into user-friendly response"""
