@@ -1,1 +1,10 @@
-{}
+{
+  "916518500": {
+    "user_id": 916518500,
+    "state": "Tamil Nadu",
+    "alerts_enabled": true,
+    "language": "en",
+    "enabled_date": "2026-01-24T20:46:24.097475",
+    "last_alert_sent": null
+  }
+}

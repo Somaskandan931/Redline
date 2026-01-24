@@ -1,0 +1,244 @@
+{
+  "states": {
+    "Tamil Nadu": {
+      "weather": {
+        "temperature": 24.5,
+        "humidity": 79,
+        "rain_7d": 0.4
+      },
+      "__sources__": [
+        "open-meteo"
+      ],
+      "last_updated": "2026-01-24T14:33:37.156451",
+      "reported_diseases": [],
+      "official_health_alerts": [],
+      "govt_announcements": []
+    },
+    "Karnataka": {
+      "weather": {
+        "temperature": 22.4,
+        "humidity": 61,
+        "rain_7d": 0.0
+      },
+      "__sources__": [
+        "open-meteo"
+      ],
+      "last_updated": "2026-01-24T14:33:38.058387",
+      "reported_diseases": [],
+      "official_health_alerts": [],
+      "govt_announcements": []
+    },
+    "Maharashtra": {
+      "weather": {
+        "temperature": 23.6,
+        "humidity": 75,
+        "rain_7d": 1.1
+      },
+      "__sources__": [
+        "open-meteo"
+      ],
+      "last_updated": "2026-01-24T14:33:38.927704",
+      "reported_diseases": [],
+      "official_health_alerts": [],
+      "govt_announcements": []
+    },
+    "Delhi": {
+      "weather": {
+        "temperature": 13.1,
+        "humidity": 62,
+        "rain_7d": 17.6
+      },
+      "__sources__": [
+        "open-meteo"
+      ],
+      "last_updated": "2026-01-24T14:33:39.861043",
+      "reported_diseases": [],
+      "official_health_alerts": [],
+      "govt_announcements": []
+    },
+    "Kerala": {
+      "weather": {
+        "temperature": 27.4,
+        "humidity": 77,
+        "rain_7d": 9.700000000000001
+      },
+      "__sources__": [
+        "open-meteo"
+      ],
+      "last_updated": "2026-01-24T14:33:40.775543",
+      "reported_diseases": [],
+      "official_health_alerts": [],
+      "govt_announcements": []
+    },
+    "West Bengal": {
+      "weather": {
+        "temperature": 19.1,
+        "humidity": 72,
+        "rain_7d": 0.0
+      },
+      "__sources__": [
+        "open-meteo"
+      ],
+      "last_updated": "2026-01-24T14:33:41.724526",
+      "reported_diseases": [],
+      "official_health_alerts": [],
+      "govt_announcements": []
+    },
+    "Gujarat": {
+      "weather": {
+        "temperature": 19.6,
+        "humidity": 49,
+        "rain_7d": 0.0
+      },
+      "__sources__": [
+        "open-meteo"
+      ],
+      "last_updated": "2026-01-24T14:33:42.667415",
+      "reported_diseases": [],
+      "official_health_alerts": [],
+      "govt_announcements": []
+    },
+    "Rajasthan": {
+      "weather": {
+        "temperature": 12.8,
+        "humidity": 46,
+        "rain_7d": 6.8
+      },
+      "__sources__": [
+        "open-meteo"
+      ],
+      "last_updated": "2026-01-24T14:33:43.577946",
+      "reported_diseases": [],
+      "official_health_alerts": [],
+      "govt_announcements": []
+    },
+    "Uttar Pradesh": {
+      "weather": {
+        "temperature": 19.4,
+        "humidity": 65,
+        "rain_7d": 0.1
+      },
+      "__sources__": [
+        "open-meteo"
+      ],
+      "last_updated": "2026-01-24T14:33:44.568861",
+      "reported_diseases": [],
+      "official_health_alerts": [],
+      "govt_announcements": []
+    },
+    "Andhra Pradesh": {
+      "weather": {
+        "temperature": 25.3,
+        "humidity": 57,
+        "rain_7d": 0.0
+      },
+      "__sources__": [
+        "open-meteo"
+      ],
+      "last_updated": "2026-01-24T14:33:45.497544",
+      "reported_diseases": [],
+      "official_health_alerts": [],
+      "govt_announcements": []
+    },
+    "Telangana": {
+      "weather": {
+        "temperature": 21.9,
+        "humidity": 60,
+        "rain_7d": 0.0
+      },
+      "__sources__": [
+        "open-meteo"
+      ],
+      "last_updated": "2026-01-24T14:33:46.415103",
+      "reported_diseases": [],
+      "official_health_alerts": [],
+      "govt_announcements": []
+    },
+    "Punjab": {
+      "weather": {
+        "temperature": 9.0,
+        "humidity": 70,
+        "rain_7d": 34.199999999999996
+      },
+      "__sources__": [
+        "open-meteo"
+      ],
+      "last_updated": "2026-01-24T14:33:47.321232",
+      "reported_diseases": [],
+      "official_health_alerts": [],
+      "govt_announcements": []
+    },
+    "Haryana": {
+      "weather": {
+        "temperature": 10.6,
+        "humidity": 72,
+        "rain_7d": 14.7
+      },
+      "__sources__": [
+        "open-meteo"
+      ],
+      "last_updated": "2026-01-24T14:33:48.203158",
+      "reported_diseases": [],
+      "official_health_alerts": [],
+      "govt_announcements": []
+    },
+    "Madhya Pradesh": {
+      "weather": {
+        "temperature": 17.9,
+        "humidity": 81,
+        "rain_7d": 0.0
+      },
+      "__sources__": [
+        "open-meteo"
+      ],
+      "last_updated": "2026-01-24T14:33:49.084231",
+      "reported_diseases": [],
+      "official_health_alerts": [],
+      "govt_announcements": []
+    },
+    "Bihar": {
+      "weather": {
+        "temperature": 19.1,
+        "humidity": 70,
+        "rain_7d": 0.0
+      },
+      "__sources__": [
+        "open-meteo"
+      ],
+      "last_updated": "2026-01-24T14:33:50.043844",
+      "reported_diseases": [],
+      "official_health_alerts": [],
+      "govt_announcements": []
+    },
+    "Odisha": {
+      "weather": {
+        "temperature": 20.4,
+        "humidity": 69,
+        "rain_7d": 0.0
+      },
+      "__sources__": [
+        "open-meteo"
+      ],
+      "last_updated": "2026-01-24T14:33:50.989395",
+      "reported_diseases": [],
+      "official_health_alerts": [],
+      "govt_announcements": []
+    }
+  },
+  "global": {
+    "official_health_alerts": [],
+    "global_outbreak_mentions": [],
+    "govt_announcements": [],
+    "__sources__": [
+      "who-don",
+      "reliefweb",
+      "pib"
+    ],
+    "last_updated": "2026-01-24T14:33:36.031853"
+  },
+  "metadata": {
+    "version": "3.0-signal-only",
+    "last_updated": "2026-01-24T14:33:50.989395",
+    "design": "signal → category → advisory"
+  }
+}

@@ -18,7 +18,10 @@ from collections import defaultdict
 import httpx
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.responses import JSONResponse
+# ✅ NEW: Import contextmanager for lifespan management
+from contextlib import asynccontextmanager
 import uvicorn
+
 # Import our custom classes
 from backend.knowledge_base import HealthKnowledgeBase
 from backend.response_generator import OriginalHealthResponseGenerator
@@ -29,7 +32,7 @@ from backend.safety_handlers import (
     UnknownDiseaseHandler
 )
 from backend.command_handler import CommandHandler
-from backend.alerts.outbreak_engine import OutbreakAlertEngine
+from backend.alerts.outbreak_engine import SignalBasedOutbreakEngine
 from backend.alerts.alert_dispatcher import AlertDispatcher
 
 # Configure logging
@@ -37,87 +40,88 @@ logging.basicConfig(
     level=logging.INFO,
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 )
-logger = logging.getLogger(__name__)
-TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
+logger = logging.getLogger( __name__ )
+
+TELEGRAM_BOT_TOKEN = os.getenv( "TELEGRAM_BOT_TOKEN" )
 TELEGRAM_API_BASE = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}"
 
-if not TELEGRAM_BOT_TOKEN:
-    logger.error("❌ TELEGRAM_BOT_TOKEN is NOT set!")
-else:
-    logger.info("✅ Telegram Bot Token loaded successfully")
+if not TELEGRAM_BOT_TOKEN :
+    logger.error( "❌ TELEGRAM_BOT_TOKEN is NOT set!" )
+else :
+    logger.info( "✅ Telegram Bot Token loaded successfully" )
 
 # Print environment status
-print("=" * 60)
-print("🏥 Redline Health Chatbot - Groq Integration")
-print("=" * 60)
-print(f"🔑 GROQ_API_KEY loaded: {'Yes' if os.getenv('GROQ_API_KEY') else 'No'}")
-print(f"📱 TELEGRAM_BOT_TOKEN loaded: {'Yes' if os.getenv('TELEGRAM_BOT_TOKEN') else 'No'}")
-print("=" * 60)
+print( "=" * 60 )
+print( "🏥 Redline Health Chatbot - Groq Integration" )
+print( "=" * 60 )
+print( f"🔑 GROQ_API_KEY loaded: {'Yes' if os.getenv( 'GROQ_API_KEY' ) else 'No'}" )
+print( f"📱 TELEGRAM_BOT_TOKEN loaded: {'Yes' if os.getenv( 'TELEGRAM_BOT_TOKEN' ) else 'No'}" )
+print( "=" * 60 )
 
 
 # ========================
 # Groq Configuration
 # ========================
-class GroqConfig:
+class GroqConfig :
     """Groq-specific configuration for Redline"""
-    USE_GROQ = os.getenv("USE_GROQ", "true").lower() == "true"
-    GROQ_API_KEY = os.getenv("GROQ_API_KEY")
+    USE_GROQ = os.getenv( "USE_GROQ", "true" ).lower() == "true"
+    GROQ_API_KEY = os.getenv( "GROQ_API_KEY" )
     GROQ_API_BASE = "https://api.groq.com/openai/v1"
-    GROQ_MODEL = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")  # Fast and capable model
-    CONFIDENCE_THRESHOLD = float(os.getenv("GROQ_CONFIDENCE_THRESHOLD", "0.65"))
-    MAX_TOKENS = int(os.getenv("GROQ_MAX_TOKENS", "500"))
-    TEMPERATURE = float(os.getenv("GROQ_TEMPERATURE", "0.3"))
-    TIMEOUT = int(os.getenv("GROQ_TIMEOUT", "30"))
-    MAX_CALLS_PER_USER_PER_HOUR = int(os.getenv("GROQ_MAX_CALLS_PER_HOUR", "10"))
+    GROQ_MODEL = os.getenv( "GROQ_MODEL", "llama-3.3-70b-versatile" )
+    CONFIDENCE_THRESHOLD = float( os.getenv( "GROQ_CONFIDENCE_THRESHOLD", "0.65" ) )
+    MAX_TOKENS = int( os.getenv( "GROQ_MAX_TOKENS", "500" ) )
+    TEMPERATURE = float( os.getenv( "GROQ_TEMPERATURE", "0.3" ) )
+    TIMEOUT = int( os.getenv( "GROQ_TIMEOUT", "30" ) )
+    MAX_CALLS_PER_USER_PER_HOUR = int( os.getenv( "GROQ_MAX_CALLS_PER_HOUR", "10" ) )
     USE_GROQ_FOR_COMPLEX_QUERIES = True
     USE_GROQ_FOR_LOW_CONFIDENCE = True
     USE_GROQ_FOR_FOLLOWUPS = True
     MIN_QUERY_LENGTH_FOR_GROQ = 15
 
-    if not GROQ_API_KEY and USE_GROQ:
-        logger.warning("⚠️ GROQ_API_KEY not set. Groq features will be disabled.")
+    if not GROQ_API_KEY and USE_GROQ :
+        logger.warning( "⚠️ GROQ_API_KEY not set. Groq features will be disabled." )
         USE_GROQ = False
 
 
 # ========================
 # Groq API Client
 # ========================
-class GroqClient:
+class GroqClient :
     """Groq API client for Redline Health Bot"""
 
-    def __init__(self):
+    def __init__ ( self ) :
         self.api_key = GroqConfig.GROQ_API_KEY
         self.api_base = GroqConfig.GROQ_API_BASE
         self.model = GroqConfig.GROQ_MODEL
         self.session = None
-        self.user_call_tracker = defaultdict(list)
-        logger.info(f"✅ Groq Client initialized (Model: {self.model})")
+        self.user_call_tracker = defaultdict( list )
+        logger.info( f"✅ Groq Client initialized (Model: {self.model})" )
 
-    async def __aenter__(self):
+    async def __aenter__ ( self ) :
         self.session = aiohttp.ClientSession()
         return self
 
-    async def __aexit__(self, exc_type, exc_val, exc_tb):
-        if self.session:
+    async def __aexit__ ( self, exc_type, exc_val, exc_tb ) :
+        if self.session :
             await self.session.close()
 
-    def _check_rate_limit(self, user_id: int) -> Tuple[bool, int]:
+    def _check_rate_limit ( self, user_id: int ) -> Tuple[bool, int] :
         now = datetime.now()
-        one_hour_ago = now - timedelta(hours=1)
+        one_hour_ago = now - timedelta( hours=1 )
         self.user_call_tracker[user_id] = [
             call_time for call_time in self.user_call_tracker[user_id]
             if call_time > one_hour_ago
         ]
-        calls_in_last_hour = len(self.user_call_tracker[user_id])
+        calls_in_last_hour = len( self.user_call_tracker[user_id] )
         remaining = GroqConfig.MAX_CALLS_PER_USER_PER_HOUR - calls_in_last_hour
-        if calls_in_last_hour >= GroqConfig.MAX_CALLS_PER_USER_PER_HOUR:
+        if calls_in_last_hour >= GroqConfig.MAX_CALLS_PER_USER_PER_HOUR :
             return False, 0
         return True, remaining
 
-    def _record_call(self, user_id: int):
-        self.user_call_tracker[user_id].append(datetime.now())
+    def _record_call ( self, user_id: int ) :
+        self.user_call_tracker[user_id].append( datetime.now() )
 
-    async def generate_health_response(
+    async def generate_health_response (
             self,
             user_query: str,
             intent: str,
@@ -125,45 +129,45 @@ class GroqClient:
             kb_info: Optional[str],
             language: str,
             user_id: int = 0
-    ) -> Dict:
-        allowed, remaining = self._check_rate_limit(user_id)
-        if not allowed:
-            logger.warning(f"Rate limit exceeded for user {user_id}")
+    ) -> Dict :
+        allowed, remaining = self._check_rate_limit( user_id )
+        if not allowed :
+            logger.warning( f"Rate limit exceeded for user {user_id}" )
             return {
-                "success": False,
-                "error": "rate_limit_exceeded",
-                "response": None,
-                "remaining_calls": 0
+                "success" : False,
+                "error" : "rate_limit_exceeded",
+                "response" : None,
+                "remaining_calls" : 0
             }
 
-        system_prompt = self._build_medical_system_prompt(language)
-        user_prompt = self._build_user_prompt(user_query, intent, disease, kb_info, language)
+        system_prompt = self._build_medical_system_prompt( language )
+        user_prompt = self._build_user_prompt( user_query, intent, disease, kb_info, language )
 
-        try:
-            result = await self._call_groq_api(system_prompt, user_prompt)
-            if result["success"]:
-                self._record_call(user_id)
+        try :
+            result = await self._call_groq_api( system_prompt, user_prompt )
+            if result["success"] :
+                self._record_call( user_id )
                 result["remaining_calls"] = remaining - 1
             return result
-        except Exception as e:
-            logger.error(f"Groq API call failed: {str(e)}")
+        except Exception as e :
+            logger.error( f"Groq API call failed: {str( e )}" )
             return {
-                "success": False,
-                "error": str(e),
-                "response": None,
-                "remaining_calls": remaining
+                "success" : False,
+                "error" : str( e ),
+                "response" : None,
+                "remaining_calls" : remaining
             }
 
-    def _build_medical_system_prompt(self, language: str) -> str:
+    def _build_medical_system_prompt ( self, language: str ) -> str :
         lang_instructions = {
-            'en': "Respond in simple English",
-            'hi': "Respond in Hindi (Devanagari script)",
-            'ta': "Respond in Tamil",
-            'te': "Respond in Telugu",
-            'kn': "Respond in Kannada",
-            'ml': "Respond in Malayalam"
+            'en' : "Respond in simple English",
+            'hi' : "Respond in Hindi (Devanagari script)",
+            'ta' : "Respond in Tamil",
+            'te' : "Respond in Telugu",
+            'kn' : "Respond in Kannada",
+            'ml' : "Respond in Malayalam"
         }
-        lang_instruction = lang_instructions.get(language, "Respond in English")
+        lang_instruction = lang_instructions.get( language, "Respond in English" )
 
         return f"""You are Redline, a preventive healthcare awareness chatbot for India.
 
@@ -196,58 +200,58 @@ NEVER:
 - Give guarantees about outcomes
 - Discourage professional medical care"""
 
-    def _build_user_prompt(
+    def _build_user_prompt (
             self,
             user_query: str,
             intent: str,
             disease: Optional[str],
             kb_info: Optional[str],
             language: str
-    ) -> str:
+    ) -> str :
         intent_descriptions = {
-            'symptom_check': 'explain symptoms',
-            'prevention_info': 'explain prevention methods',
-            'vaccination_info': 'explain vaccination schedule',
-            'treatment': 'explain general treatment approach',
-            'home_care_tips': 'suggest safe home-care practices',
-            'drug_info': 'explain vaccination/immunization',
-            'general_info': 'provide general health information'
+            'symptom_check' : 'explain symptoms',
+            'prevention_info' : 'explain prevention methods',
+            'vaccination_info' : 'explain vaccination schedule',
+            'treatment' : 'explain general treatment approach',
+            'home_care_tips' : 'suggest safe home-care practices',
+            'drug_info' : 'explain vaccination/immunization',
+            'general_info' : 'provide general health information'
         }
-        intent_desc = intent_descriptions.get(intent, 'answer the health question')
+        intent_desc = intent_descriptions.get( intent, 'answer the health question' )
 
         prompt_parts = [
             f"USER QUERY: {user_query}",
             f"DETECTED INTENT: {intent_desc}",
         ]
-        if disease:
-            prompt_parts.append(f"DISEASE: {disease.title()}")
-        if kb_info:
-            prompt_parts.append(f"KNOWLEDGE BASE INFO:\n{kb_info}")
-            prompt_parts.append("\nUse the above KB info as reference, but explain in your own clear, simple words.")
+        if disease :
+            prompt_parts.append( f"DISEASE: {disease.title()}" )
+        if kb_info :
+            prompt_parts.append( f"KNOWLEDGE BASE INFO:\n{kb_info}" )
+            prompt_parts.append( "\nUse the above KB info as reference, but explain in your own clear, simple words." )
 
-        prompt_parts.append("\nProvide a helpful, safe response. Include:")
-        prompt_parts.append("1. Direct answer to the user's question")
-        prompt_parts.append("2. Safety guidance (when to see a doctor: 🟢 Monitor / 🟡 Consult / 🔴 Emergency)")
-        prompt_parts.append("3. Brief disclaimer reminding this is for awareness only")
+        prompt_parts.append( "\nProvide a helpful, safe response. Include:" )
+        prompt_parts.append( "1. Direct answer to the user's question" )
+        prompt_parts.append( "2. Safety guidance (when to see a doctor: 🟢 Monitor / 🟡 Consult / 🔴 Emergency)" )
+        prompt_parts.append( "3. Brief disclaimer reminding this is for awareness only" )
 
-        return "\n".join(prompt_parts)
+        return "\n".join( prompt_parts )
 
-    async def _call_groq_api(self, system_prompt: str, user_prompt: str) -> Dict:
-        if not self.session:
+    async def _call_groq_api ( self, system_prompt: str, user_prompt: str ) -> Dict :
+        if not self.session :
             self.session = aiohttp.ClientSession()
 
         headers = {
-            "Content-Type": "application/json",
-            "Authorization": f"Bearer {self.api_key}"
+            "Content-Type" : "application/json",
+            "Authorization" : f"Bearer {self.api_key}"
         }
         payload = {
-            "model": self.model,
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt}
+            "model" : self.model,
+            "messages" : [
+                {"role" : "system", "content" : system_prompt},
+                {"role" : "user", "content" : user_prompt}
             ],
-            "temperature": GroqConfig.TEMPERATURE,
-            "max_tokens": GroqConfig.MAX_TOKENS
+            "temperature" : GroqConfig.TEMPERATURE,
+            "max_tokens" : GroqConfig.MAX_TOKENS
         }
         url = f"{self.api_base}/chat/completions"
 
@@ -255,23 +259,23 @@ NEVER:
                 url,
                 headers=headers,
                 json=payload,
-                timeout=aiohttp.ClientTimeout(total=GroqConfig.TIMEOUT)
-        ) as response:
-            if response.status == 200:
+                timeout=aiohttp.ClientTimeout( total=GroqConfig.TIMEOUT )
+        ) as response :
+            if response.status == 200 :
                 data = await response.json()
                 return {
-                    "success": True,
-                    "response": data["choices"][0]["message"]["content"],
-                    "model": self.model,
-                    "usage": data.get("usage", {})
+                    "success" : True,
+                    "response" : data["choices"][0]["message"]["content"],
+                    "model" : self.model,
+                    "usage" : data.get( "usage", {} )
                 }
-            else:
+            else :
                 error_text = await response.text()
-                logger.error(f"Groq API error {response.status}: {error_text}")
+                logger.error( f"Groq API error {response.status}: {error_text}" )
                 return {
-                    "success": False,
-                    "error": f"API returned status {response.status}",
-                    "response": None
+                    "success" : False,
+                    "error" : f"API returned status {response.status}",
+                    "response" : None
                 }
 
 
@@ -291,197 +295,50 @@ class HybridDecisionEngine :
     ) -> Tuple[bool, str] :
         """
         Decide whether to use Groq LLM or local IndicBERT
-
-        Args:
-            user_query: User's input text
-            bert_confidence: Confidence score from IndicBERT
-            intent: Predicted intent
-            diseases: List of extracted diseases
-            conversation_context: Previous conversation history
-
-        Returns:
-            (use_groq: bool, reason: str)
         """
         if not GroqConfig.USE_GROQ :
             return False, "groq_disabled"
 
-        # ========================================
-        # NEW: Multi-Disease Query Detection
-        # ========================================
+        # Multi-Disease Query Detection
         if diseases and len( diseases ) > 1 :
             return True, f"multi_disease_query_{len( diseases )}_diseases"
 
-        # ========================================
-        # NEW: Multi-Part Query Detection
-        # ========================================
+        # Multi-Part Query Detection
         multi_part_indicators = [
             'and how', 'also tell', 'what about', 'plus',
             'as well as', 'along with', 'moreover', 'furthermore',
             'and', 'also', 'additionally',
-            # Hindi
             'और', 'तथा', 'भी', 'साथ ही',
-            # Tamil
             'மற்றும்', 'அத்துடன்',
-            # Telugu
             'మరియు', 'కూడా',
-            # Kannada
             'ಮತ್ತು', 'ಕೂಡ',
-            # Malayalam
             'കൂടാതെ', 'ഒപ്പം'
         ]
 
         if any( indicator in user_query.lower() for indicator in multi_part_indicators ) :
-            # Additional check: ensure it's not just a simple compound sentence
             if user_query.count( '?' ) > 1 or len( user_query.split() ) > 15 :
                 return True, "multi_part_query"
 
-        # ========================================
-        # NEW: Multiple Question Detection
-        # ========================================
+        # Multiple Question Detection
         question_count = user_query.count( '?' )
         if question_count > 1 :
             return True, f"multiple_questions_{question_count}"
 
-        # Check for multiple sentences (even without question marks)
-        sentences = user_query.split( '.' )
-        sentences = [s.strip() for s in sentences if s.strip()]
-        if len( sentences ) > 2 :
-            return True, f"multi_sentence_query_{len( sentences )}_sentences"
-
-        # ========================================
-        # EXISTING: Low Confidence Detection
-        # ========================================
+        # Low Confidence Detection
         if GroqConfig.USE_GROQ_FOR_LOW_CONFIDENCE :
             if bert_confidence < GroqConfig.CONFIDENCE_THRESHOLD :
                 return True, f"low_confidence_{bert_confidence:.2f}"
 
-        # ========================================
-        # EXISTING: Complex Query Detection
-        # ========================================
+        # Complex Query Detection
         if GroqConfig.USE_GROQ_FOR_COMPLEX_QUERIES :
             query_length = len( user_query )
             word_count = len( user_query.split() )
 
-            # Enhanced complexity detection
             if query_length > 150 or word_count > 25 :
                 return True, f"complex_query_length_{word_count}_words"
 
-        # ========================================
-        # NEW: Comparative Query Detection
-        # ========================================
-        comparative_keywords = [
-            'difference', 'compare', 'versus', 'vs', 'better', 'worse',
-            'अंतर', 'तुलना', 'बेहतर', 'வித்தியாசம்', 'తేడా', 'ವ್ಯತ್ಯಾಸ'
-        ]
-        if any( keyword in user_query.lower() for keyword in comparative_keywords ) :
-            return True, "comparative_query"
-
-        # ========================================
-        # EXISTING: Follow-up Question Detection
-        # ========================================
-        if GroqConfig.USE_GROQ_FOR_FOLLOWUPS :
-            if conversation_context and len( conversation_context ) > 1 :
-                followup_words = [
-                    'also', 'what about', 'and', 'moreover', 'then',
-                    'तो', 'फिर', 'பின்னர்', 'తరువాత', 'ನಂತರ', 'പിന്നീട്'
-                ]
-                if any( word in user_query.lower() for word in followup_words ) :
-                    return True, "followup_question"
-
-        # ========================================
-        # EXISTING: Ambiguous Intent Detection
-        # ========================================
-        ambiguous_intents = ['general_info', 'medical_query', 'other']
-        if intent in ambiguous_intents and bert_confidence < 0.75 :
-            return True, "ambiguous_intent"
-
-        # ========================================
-        # NEW: No Disease Extracted but High Confidence
-        # ========================================
-        if not diseases and bert_confidence < 0.85 :
-            return True, "no_disease_extracted"
-
-        # Default: Use local IndicBERT
         return False, f"high_confidence_local_{bert_confidence:.2f}"
 
-    @staticmethod
-    def explain_decision ( use_groq: bool, reason: str, lang: str = 'en' ) -> Optional[str] :
-        """
-        ENHANCED: Generate user-friendly explanation for LLM usage
-
-        Returns:
-            Human-readable explanation or None
-        """
-        if not use_groq :
-            return None
-
-        explanations = {
-            'en' : {
-                'low_confidence' : "🤔 Let me think more carefully about this...",
-                'complex_query' : "🧠 This is a detailed question, analyzing thoroughly...",
-                'multi_part_query' : "📋 You asked multiple things, let me address all of them...",
-                'multiple_questions' : "📝 Processing your multiple questions...",
-                'multi_disease_query' : "🏥 Analyzing multiple diseases for you...",
-                'comparative_query' : "⚖️ Comparing the information for you...",
-                'followup_question' : "💭 Considering your follow-up...",
-                'ambiguous_intent' : "🔎 Let me understand your question better...",
-                'no_disease_extracted' : "🤖 Using advanced AI to help with your query...",
-                'multi_sentence_query' : "📖 Processing your detailed query..."
-            },
-            'hi' : {
-                'low_confidence' : "🤔 मुझे इस बारे में और सोचने दीजिए...",
-                'complex_query' : "🧠 यह विस्तृत प्रश्न है, गहराई से विश्लेषण कर रहा हूं...",
-                'multi_part_query' : "📋 आपने कई चीजें पूछीं, मैं सभी का उत्तर दूंगा...",
-                'multiple_questions' : "📝 आपके कई सवालों पर काम कर रहा हूं...",
-                'multi_disease_query' : "🏥 कई बीमारियों का विश्लेषण कर रहा हूं...",
-                'comparative_query' : "⚖️ आपके लिए तुलना कर रहा हूं...",
-                'followup_question' : "💭 आपके अगले सवाल पर विचार कर रहा हूं...",
-                'ambiguous_intent' : "🔎 आपके सवाल को बेहतर समझने दें...",
-                'no_disease_extracted' : "🤖 उन्नत AI का उपयोग कर रहा हूं...",
-                'multi_sentence_query' : "📖 आपके विस्तृत प्रश्न पर काम कर रहा हूं..."
-            },
-            'ta' : {
-                'multi_part_query' : "📋 நீங்கள் பல விஷயங்களைக் கேட்டீர்கள், அனைத்திற்கும் பதிலளிக்கிறேன்...",
-                'multi_disease_query' : "🏥 பல நோய்களை பகுப்பாய்வு செய்கிறேன்...",
-                'comparative_query' : "⚖️ உங்களுக்காக ஒப்பிட்டுப் பார்க்கிறேன்..."
-            }
-        }
-
-        lang_explanations = explanations.get( lang, explanations['en'] )
-
-        # Try to find the most specific match
-        for key in lang_explanations :
-            if key in reason :
-                return lang_explanations[key]
-
-        # Fallback
-        return "🤖 Using advanced AI for better response..."
-
-    @staticmethod
-    def get_decision_metadata ( reason: str ) -> Dict :
-        """
-        NEW: Return structured metadata about the decision
-
-        Useful for logging and analytics
-        """
-        return {
-            'decision_type' : reason.split( '_' )[0],
-            'reason' : reason,
-            'requires_llm' : True,
-            'complexity_level' : HybridDecisionEngine._assess_complexity( reason )
-        }
-
-    @staticmethod
-    def _assess_complexity ( reason: str ) -> str :
-        """Assess query complexity level"""
-        if 'multi_disease' in reason or 'comparative' in reason :
-            return 'high'
-        elif 'multi_part' in reason or 'multiple' in reason :
-            return 'medium'
-        elif 'low_confidence' in reason :
-            return 'low'
-        else :
-            return 'standard'
 
 # ========================
 # Enhanced Response Generator (Hybrid)
@@ -505,9 +362,7 @@ class HybridHealthResponseGenerator :
             predicted_label: str = None,
             user_id: int = 0
     ) -> str :
-        """
-        ENHANCED: Generate response with multi-disease support and LLM fallback
-        """
+        """Generate response with multi-disease support and LLM fallback"""
         detected_lang = self.original_generator.lang_detector.detect( user_input )
 
         # Safety check
@@ -515,17 +370,13 @@ class HybridHealthResponseGenerator :
         if is_unsafe :
             return self.original_generator._handle_unsafe_query( detected_lang )
 
-        # ========================================
-        # ENHANCED: Extract ALL diseases
-        # ========================================
+        # Extract ALL diseases
         all_diseases = self.original_generator.entity_extractor.extract_all_diseases( user_input )
         primary_disease = all_diseases[0] if all_diseases else None
 
         conversation_context = self.conversation_history.get( user_id, [] )
 
-        # ========================================
-        # ENHANCED: Decision with disease list
-        # ========================================
+        # Decision with disease list
         use_groq, reason = self.decision_engine.should_use_groq(
             user_input, confidence, intent, all_diseases, conversation_context
         )
@@ -536,9 +387,7 @@ class HybridHealthResponseGenerator :
             f"diseases: {all_diseases})"
         )
 
-        # ========================================
         # Route to appropriate generator
-        # ========================================
         if use_groq :
             response = await self._generate_with_groq(
                 user_input, intent, all_diseases, detected_lang, confidence, user_id, reason
@@ -563,18 +412,9 @@ class HybridHealthResponseGenerator :
             user_id: int,
             reason: str
     ) -> str :
-        """
-        ENHANCED: Generate response using Groq LLM with multi-disease support
-        """
-        # Show thinking indicator
-        thinking_msg = self.decision_engine.explain_decision( True, reason, language )
-
-        # ========================================
-        # ENHANCED: Handle multiple diseases
-        # ========================================
+        """Generate response using Groq LLM with multi-disease support"""
         if not diseases :
             logger.warning( "⚠️ No diseases extracted - attempting LLM without KB context" )
-            # Try LLM anyway for general health queries
             return await self._groq_fallback_no_disease(
                 user_input, intent, language, confidence, user_id
             )
@@ -591,9 +431,7 @@ class HybridHealthResponseGenerator :
         }
         kb_field = intent_kb_map.get( intent, 'symptoms' )
 
-        # ========================================
-        # NEW: Collect KB info for ALL diseases
-        # ========================================
+        # Collect KB info for ALL diseases
         kb_info_parts = []
         missing_diseases = []
 
@@ -601,73 +439,47 @@ class HybridHealthResponseGenerator :
             if self.kb.has_disease( disease ) :
                 info = self.kb.get_disease_info( disease, kb_field, confidence=confidence )
 
-                # Fallback to symptoms if requested field is empty
                 if not info and kb_field != 'symptoms' :
-                    logger.info( f"No KB info for {disease}/{kb_field}, trying symptoms" )
                     info = self.kb.get_disease_info( disease, 'symptoms', confidence=confidence )
 
                 if info :
                     kb_info_parts.append( f"**{disease.title()}**:\n{info}" )
                 else :
-                    logger.warning( f"⚠️ No KB info available for {disease}" )
                     missing_diseases.append( disease )
             else :
-                logger.warning( f"⚠️ Disease '{disease}' not in KB" )
                 missing_diseases.append( disease )
 
-        # If no KB info found for ANY disease, try LLM without context
         if not kb_info_parts :
-            logger.warning( "⚠️ No KB info for any disease - using LLM without KB context" )
             return await self._groq_fallback_no_disease(
                 user_input, intent, language, confidence, user_id
             )
 
-        # ========================================
-        # NEW: Combine all KB info
-        # ========================================
         combined_kb_info = "\n\n---\n\n".join( kb_info_parts )
 
-        # Add note about missing diseases
         if missing_diseases :
             combined_kb_info += f"\n\n**Note**: Limited information available for: {', '.join( missing_diseases )}"
 
-        # ========================================
         # Call Groq API
-        # ========================================
         async with self.groq_client as client :
             result = await client.generate_health_response(
                 user_query=user_input,
                 intent=intent,
-                disease=", ".join( diseases ),  # Pass all diseases
+                disease=", ".join( diseases ),
                 kb_info=combined_kb_info,
                 language=language,
                 user_id=user_id
             )
 
-        # ========================================
-        # ENHANCED: Process response with safety
-        # ========================================
         if result["success"] :
             response = result["response"]
-
-            # Apply safety filter
             response = self._apply_safety_filter( response, language )
 
-            # Add metadata for low confidence
             if confidence < GroqConfig.CONFIDENCE_THRESHOLD :
                 metadata = f"\n\n_✨ Enhanced AI response (Confidence: {confidence:.0%})_"
                 response += metadata
 
-            # Add token usage info (optional, for debugging)
-            logger.info(
-                f"✅ Groq response generated "
-                f"(tokens: {result.get( 'usage', {} ).get( 'total_tokens', 'N/A' )}, "
-                f"diseases: {len( diseases )})"
-            )
-
             return response
         else :
-            # Groq failed, fallback to local
             logger.warning( f"⚠️ Groq failed ({result['error']}), falling back to local" )
             return self._generate_with_local(
                 intent, diseases[0], confidence, user_input, language
@@ -681,9 +493,7 @@ class HybridHealthResponseGenerator :
             confidence: float,
             user_id: int
     ) -> str :
-        """
-        NEW: Use Groq LLM without KB context (for queries with no disease detected)
-        """
+        """Use Groq LLM without KB context"""
         async with self.groq_client as client :
             result = await client.generate_health_response(
                 user_query=user_input,
@@ -700,7 +510,6 @@ class HybridHealthResponseGenerator :
             response += "\n\n_⚠️ This is general guidance. Please consult a healthcare professional._"
             return response
         else :
-            # Ultimate fallback
             return self._generate_with_local( intent, None, confidence, user_input, language )
 
     def _generate_with_local (
@@ -720,15 +529,9 @@ class HybridHealthResponseGenerator :
         )
 
     def _apply_safety_filter ( self, response: str, language: str ) -> str :
-        """
-        NEW: Apply safety filters to LLM-generated responses
-
-        Ensures medical safety and appropriateness
-        """
-        # Remove any medication dosages (basic regex)
+        """Apply safety filters to LLM-generated responses"""
         import re
 
-        # Pattern for dosages like "500mg", "2 tablets", etc.
         dosage_patterns = [
             r'\d+\s*mg',
             r'\d+\s*ml',
@@ -739,12 +542,6 @@ class HybridHealthResponseGenerator :
 
         for pattern in dosage_patterns :
             response = re.sub( pattern, '[consult doctor for dosage]', response, flags=re.IGNORECASE )
-
-        # Flag potentially unsafe content
-        unsafe_keywords = ['surgery', 'operation', 'prescription', 'dosage']
-        for keyword in unsafe_keywords :
-            if keyword.lower() in response.lower() :
-                logger.warning( f"⚠️ Response contains potentially unsafe keyword: {keyword}" )
 
         return response
 
@@ -757,45 +554,44 @@ class HybridHealthResponseGenerator :
             "timestamp" : datetime.now()
         } )
 
-        # Keep only last 5 exchanges
         if len( history ) > 5 :
             self.conversation_history[user_id] = history[-5 :]
 
     def clear_history ( self, user_id: int ) :
-        """NEW: Clear conversation history for a user"""
+        """Clear conversation history for a user"""
         if user_id in self.conversation_history :
             del self.conversation_history[user_id]
             logger.info( f"✅ Cleared conversation history for user {user_id}" )
 
-    def get_stats ( self ) -> Dict :
-        """NEW: Get usage statistics"""
-        return {
-            'total_users' : len( self.conversation_history ),
-            'total_conversations' : sum( len( h ) for h in self.conversation_history.values() )
-        }
 
 # ========================
-# FastAPI Application
+# ✅ NEW: Lifespan Management
 # ========================
-app = FastAPI(title="Redline Health Bot API", version="1.0.0")
 
-# Global variable to store bot components (initialized on startup)
-bot_components = {}
-hybrid_generator: Optional[HybridHealthResponseGenerator] = None
+# Global variables
+alert_task = None
 kb = None
 original_generator = None
-outbreak_engine: Optional[OutbreakAlertEngine] = None
+hybrid_generator: Optional[HybridHealthResponseGenerator] = None
+outbreak_engine: Optional[SignalBasedOutbreakEngine] = None
 alert_dispatcher: Optional[AlertDispatcher] = None
 
-@app.on_event( "startup" )
-async def startup_event () :
-    """Initialize bot components on startup"""
-    global hybrid_generator, kb, original_generator, outbreak_engine, alert_dispatcher
 
+@asynccontextmanager
+async def lifespan ( app: FastAPI ) :
+    """
+    Manage application lifecycle
+    - Startup: Initialize components and start background tasks
+    - Shutdown: Clean up resources
+    """
+    global alert_task, kb, original_generator, hybrid_generator
+    global outbreak_engine, alert_dispatcher
+
+    # ========== STARTUP ==========
     logger.info( "🚀 Starting Redline Health Bot API..." )
 
     try :
-        # -------- Load Knowledge Base --------
+        # Load Knowledge Base
         kb_path = os.getenv( "KB_PATH" )
         if not kb_path :
             raise RuntimeError( "KB_PATH not set in environment" )
@@ -803,7 +599,7 @@ async def startup_event () :
         kb = HealthKnowledgeBase( kb_path )
         logger.info( f"✅ Knowledge Base loaded from {kb_path}" )
 
-        # -------- Load Local IndicBERT Model --------
+        # Load Local IndicBERT Model
         model_path = os.getenv( "MODEL_PATH" )
         if not model_path :
             raise RuntimeError( "MODEL_PATH not set in environment" )
@@ -814,19 +610,19 @@ async def startup_event () :
         )
         logger.info( f"✅ IndicBERT model loaded from {model_path}" )
 
-        # -------- Initialize Hybrid Generator --------
+        # Initialize Hybrid Generator
         hybrid_generator = HybridHealthResponseGenerator(
             kb=kb,
             original_generator=original_generator
         )
         logger.info( "✅ HybridHealthResponseGenerator initialized" )
 
-        # -------- NEW: Initialize Outbreak Alert System --------
-        advisory_path = os.getenv(
-            "ADVISORY_STORE_PATH",
-            "backend/alerts/advisory_store.json"
+        # Initialize Outbreak Alert System
+        signals_path = os.getenv(
+            "HEALTH_SIGNALS_PATH",
+            "backend/alerts/state_health_signals.json"
         )
-        outbreak_engine = OutbreakAlertEngine( advisory_path )
+        outbreak_engine = SignalBasedOutbreakEngine( signals_path )
         logger.info( "✅ OutbreakAlertEngine initialized" )
 
         alert_dispatcher = AlertDispatcher(
@@ -837,6 +633,10 @@ async def startup_event () :
         )
         logger.info( "✅ AlertDispatcher initialized" )
 
+        # ✅ NEW: Start background alert dispatcher
+        logger.info( "🚀 Starting background alert dispatcher..." )
+        alert_task = asyncio.create_task( run_alert_dispatcher() )
+
     except Exception as e :
         logger.exception( "❌ Failed to initialize bot components" )
         hybrid_generator = None
@@ -845,9 +645,261 @@ async def startup_event () :
 
     logger.info( f"✅ Groq Integration: {'ENABLED' if GroqConfig.USE_GROQ else 'DISABLED'}" )
     logger.info( f"✅ Outbreak Alerts: {'ENABLED' if outbreak_engine else 'DISABLED'}" )
+    logger.info( "✅ Startup complete" )
+
+    # Yield control to FastAPI
+    yield
+
+    # ========== SHUTDOWN ==========
+    logger.info( "🛑 Shutting down Redline Health Bot API..." )
+
+    if alert_task :
+        logger.info( "🛑 Stopping background alert dispatcher..." )
+        alert_task.cancel()
+        try :
+            await alert_task
+        except asyncio.CancelledError :
+            logger.info( "✅ Alert dispatcher stopped" )
+
+    logger.info( "✅ Shutdown complete" )
 
 
-# Add new endpoint for alert management
+# ========================
+# ✅ NEW: FastAPI App with Lifespan
+# ========================
+
+app = FastAPI(
+    title="Redline Health Bot API",
+    version="1.0.0",
+    lifespan=lifespan  # ← This enables startup/shutdown hooks
+)
+
+
+# ========================
+# ✅ NEW: Background Alert Dispatcher
+# ========================
+
+async def run_alert_dispatcher () :
+    """
+    Background task that checks for alerts and sends them to subscribed users
+    Runs every hour
+    """
+    logger.info( "✅ Alert dispatcher background task started" )
+
+    # Wait 10 seconds before first check (let system stabilize)
+    await asyncio.sleep( 10 )
+
+    while True :
+        try :
+            # Wait before checking (default: 1 hour)
+            check_interval = int( os.getenv( "ALERT_CHECK_INTERVAL", "3600" ) )
+            await asyncio.sleep( check_interval )
+
+            if not outbreak_engine or not alert_dispatcher :
+                logger.warning( "⚠️ Alert system not initialized, skipping check" )
+                continue
+
+            logger.info( "🔍 Checking for alerts to dispatch..." )
+
+            # Get all subscribed users
+            subscribed_users = alert_dispatcher.get_all_subscribed_users()
+
+            if not subscribed_users :
+                logger.info( "ℹ️ No subscribed users" )
+                continue
+
+            logger.info( f"📊 Checking alerts for {len( subscribed_users )} users" )
+
+            alerts_sent = 0
+
+            for user_prefs in subscribed_users :
+                user_id = user_prefs["user_id"]
+                state = user_prefs["state"]
+                language = user_prefs.get( "language", "en" )
+                last_alert = user_prefs.get( "last_alert_sent" )
+
+                # Check if alert should be sent
+                should_send, reason = outbreak_engine.should_send_alert(
+                    user_state=state,
+                    last_alert_date=last_alert,
+                    user_alerts_enabled=True
+                )
+
+                if not should_send :
+                    logger.debug( f"⏭️ Skipping user {user_id}: {reason}" )
+                    continue
+
+                # Get advisory
+                advisory = outbreak_engine.get_advisory_for_state( state, language )
+
+                if not advisory :
+                    logger.debug( f"ℹ️ No advisory for {state}" )
+                    continue
+
+                # Format message
+                message = outbreak_engine.format_alert_message( advisory, language )
+
+                # Send alert
+                try :
+                    await send_telegram_message( user_id, message )
+
+                    # Update last alert timestamp
+                    alert_dispatcher.update_last_alert( user_id )
+
+                    alerts_sent += 1
+                    logger.info( f"✅ Alert sent to user {user_id} ({state})" )
+
+                    # Rate limiting: small delay between messages
+                    await asyncio.sleep( 1 )
+
+                except Exception as e :
+                    logger.error( f"❌ Failed to send alert to user {user_id}: {e}" )
+
+            logger.info( f"✅ Alert check complete. Sent {alerts_sent} alerts." )
+
+        except asyncio.CancelledError :
+            logger.info( "🛑 Alert dispatcher task cancelled" )
+            break
+        except Exception as e :
+            logger.exception( f"❌ Error in alert dispatcher: {e}" )
+            await asyncio.sleep( 60 )  # Wait 1 minute before retry on error
+
+
+# ========================
+# Helper Functions
+# ========================
+
+async def send_telegram_message ( chat_id: int, text: str ) :
+    """Send message via Telegram Bot API"""
+    url = f"{TELEGRAM_API_BASE}/sendMessage"
+    async with httpx.AsyncClient() as client :
+        resp = await client.post(
+            url,
+            json={
+                "chat_id" : chat_id,
+                "text" : text,
+                "parse_mode" : "Markdown"
+            },
+            timeout=20
+        )
+
+        if resp.status_code != 200 :
+            logger.error( f"Telegram sendMessage failed: {resp.status_code} - {resp.text}" )
+
+
+# ========================
+# API Endpoints
+# ========================
+
+@app.get( "/" )
+async def root () :
+    """Health check endpoint"""
+    return {
+        "status" : "online",
+        "service" : "Redline Health Bot",
+        "groq_enabled" : GroqConfig.USE_GROQ,
+        "alerts_enabled" : outbreak_engine is not None,
+        "version" : "1.0.0"
+    }
+
+
+@app.get( "/health" )
+async def health_check () :
+    """Detailed health check"""
+    return {
+        "status" : "healthy",
+        "groq_available" : GroqConfig.USE_GROQ and GroqConfig.GROQ_API_KEY is not None,
+        "alert_system" : outbreak_engine is not None,
+        "timestamp" : datetime.now().isoformat()
+    }
+
+
+# ✅ NEW: Manual Signal Refresh Endpoint
+@app.post( "/api/refresh-signals" )
+async def refresh_signals () :
+    """
+    Manually refresh health signals from all sources
+    Admin endpoint - should be called periodically via cron
+    """
+    try :
+        from backend.alerts.real_data_collectors import RealTimeSignalAggregator
+
+        logger.info( "🔄 Starting manual signal refresh..." )
+
+        aggregator = RealTimeSignalAggregator()
+        all_data = aggregator.collect_all_states()
+
+        # Save to signals file
+        signals_path = os.getenv(
+            "HEALTH_SIGNALS_PATH",
+            "backend/alerts/state_health_signals.json"
+        )
+
+        with open( signals_path, 'w', encoding='utf-8' ) as f :
+            json.dump( all_data, f, indent=2, ensure_ascii=False )
+
+        # Reload in engine
+        if outbreak_engine :
+            outbreak_engine.reload_signals()
+
+        logger.info( "✅ Signal refresh complete" )
+
+        return {
+            "success" : True,
+            "states_updated" : len( all_data.get( "states", {} ) ),
+            "timestamp" : all_data["metadata"]["last_updated"],
+            "sources" : list( set(
+                src for state_data in all_data["states"].values()
+                for src in state_data.get( "__sources__", [] )
+            ) )
+        }
+
+    except Exception as e :
+        logger.exception( "❌ Signal refresh failed" )
+        raise HTTPException( status_code=500, detail=str( e ) )
+
+
+# ✅ NEW: Test Alert Endpoint
+@app.post( "/api/test-alert/{user_id}" )
+async def test_alert ( user_id: int ) :
+    """
+    Send a test alert to a specific user
+    Admin endpoint for testing
+    """
+    if not alert_dispatcher or not outbreak_engine :
+        raise HTTPException( status_code=503, detail="Alert system not initialized" )
+
+    prefs = alert_dispatcher.get_user_preferences( user_id )
+
+    if not prefs :
+        raise HTTPException( status_code=404, detail="User not subscribed to alerts" )
+
+    state = prefs["state"]
+    language = prefs.get( "language", "en" )
+
+    advisory = outbreak_engine.get_advisory_for_state( state, language )
+
+    if not advisory :
+        return {
+            "success" : False,
+            "message" : f"No advisory available for {state}"
+        }
+
+    message = outbreak_engine.format_alert_message( advisory, language )
+
+    try :
+        await send_telegram_message( user_id, message )
+        return {
+            "success" : True,
+            "message" : "Test alert sent",
+            "state" : state,
+            "risk_level" : advisory.get( "risk_level" )
+        }
+    except Exception as e :
+        raise HTTPException( status_code=500, detail=str( e ) )
+
+
+# Alert Statistics Endpoint
 @app.get( "/alerts/stats" )
 async def get_alert_stats () :
     """Get outbreak alert statistics (admin endpoint)"""
@@ -861,41 +913,9 @@ async def get_alert_stats () :
     }
 
 
-@app.get("/")
-async def root():
-    """Health check endpoint"""
-    return {
-        "status": "online",
-        "service": "Redline Health Bot",
-        "groq_enabled": GroqConfig.USE_GROQ,
-        "version": "1.0.0"
-    }
-
-
-@app.get("/health")
-async def health_check():
-    """Detailed health check"""
-    return {
-        "status": "healthy",
-        "groq_available": GroqConfig.USE_GROQ and GroqConfig.GROQ_API_KEY is not None,
-        "timestamp": datetime.now().isoformat()
-    }
-async def send_telegram_message(chat_id: int, text: str):
-    url = f"{TELEGRAM_API_BASE}/sendMessage"
-    async with httpx.AsyncClient() as client:
-        resp = await client.post(
-            url,
-            json={
-                "chat_id": chat_id,
-                "text": text,
-                "parse_mode": "Markdown"
-            },
-            timeout=20
-        )
-
-        if resp.status_code != 200:
-            logger.error(f"Telegram sendMessage failed: {resp.status_code} - {await resp.text()}")
-
+# ========================
+# Webhook Handler (Your Existing Code)
+# ========================
 
 @app.post( "/webhook" )
 async def telegram_webhook ( request: Request ) :
@@ -922,7 +942,6 @@ async def telegram_webhook ( request: Request ) :
                 await send_telegram_message( chat_id, reply )
                 return {"ok" : True}
 
-            # Extract state from command
             parts = text.split( maxsplit=1 )
             if len( parts ) < 2 :
                 reply = (
@@ -933,8 +952,7 @@ async def telegram_webhook ( request: Request ) :
                     "`/enablealerts Tamil Nadu`\n\n"
                     "*Available states:*\n"
                     "Tamil Nadu, Karnataka, Maharashtra, Delhi, Kerala, "
-                    "Andhra Pradesh, Telangana, West Bengal, Gujarat, Rajasthan, etc.\n\n"
-                    "💡 Type your state name after the command."
+                    "Andhra Pradesh, Telangana, West Bengal, Gujarat, Rajasthan, etc."
                 )
                 await send_telegram_message( chat_id, reply )
                 return {"ok" : True}
@@ -943,12 +961,11 @@ async def telegram_webhook ( request: Request ) :
             result = alert_dispatcher.enable_alerts(
                 user_id=telegram_user_id,
                 state=state,
-                language='en'  # TODO: Detect from user preferences
+                language='en'
             )
 
             reply = result['message']
 
-            # If successful and there's an active advisory, send it immediately
             if result['success'] :
                 advisory = outbreak_engine.get_advisory_for_state(
                     result['state'],
@@ -1006,7 +1023,6 @@ async def telegram_webhook ( request: Request ) :
                     if last_alert else "None yet"
                 )
 
-                # Check for active advisory
                 advisory = outbreak_engine.get_advisory_for_state( state )
                 advisory_status = "📢 Active" if advisory else "✅ No current advisories"
 
@@ -1047,8 +1063,7 @@ async def telegram_webhook ( request: Request ) :
             logger.error( "Generators NOT initialized!" )
             reply = (
                 "⚠️ *System Starting Up*\n\n"
-                "The AI engine is still initializing. Please try again in a moment.\n\n"
-                "_This usually takes 10-15 seconds after server restart._"
+                "The AI engine is still initializing. Please try again in a moment."
             )
             await send_telegram_message( chat_id, reply )
             return {"ok" : True}
@@ -1080,10 +1095,7 @@ async def telegram_webhook ( request: Request ) :
             logger.exception( "Model prediction failed" )
             reply = (
                 "⚠️ Sorry, I had trouble processing your question.\n\n"
-                "Please try:\n"
-                "• Rephrasing your question\n"
-                "• Being more specific\n"
-                "• Typing /help for examples"
+                "Please try rephrasing or type /help for examples"
             )
             await send_telegram_message( chat_id, reply )
             return {"ok" : True}
@@ -1138,10 +1150,7 @@ async def telegram_webhook ( request: Request ) :
             logger.exception( "Response generation failed" )
             reply = (
                 "⚠️ I encountered an error while processing your question.\n\n"
-                "*Please try:*\n"
-                "• Asking a simpler question\n"
-                "• Being more specific about the disease\n"
-                "• Using /help for example questions"
+                "Please try asking differently or use /help for example questions"
             )
 
         # ========== Send Response ==========
@@ -1159,48 +1168,22 @@ async def telegram_webhook ( request: Request ) :
         raise HTTPException( status_code=500, detail=str( e ) )
 
 
-@app.post("/api/chat")
-async def chat_endpoint(request: Request):
-    """
-    Direct chat API endpoint (alternative to webhook)
-    Accepts: {"user_id": int, "message": str}
-    """
-    try:
-        data = await request.json()
-        user_id = data.get("user_id", 0)
-        message = data.get("message", "")
-
-        if not message:
-            raise HTTPException(status_code=400, detail="Message is required")
-
-        # Process message here using your bot logic
-        # prediction = model_manager.predict(message)
-        # response = await response_generator.generate_response(...)
-
-        return {
-            "status": "success",
-            "user_id": user_id,
-            "response": "This endpoint needs integration with your bot logic"
-        }
-    except Exception as e:
-        logger.error(f"Chat endpoint error: {str(e)}")
-        raise HTTPException(status_code=500, detail=str(e))
-
-
 # ========================
 # Main Entry Point
 # ========================
-if __name__ == "__main__":
-    # Configuration from environment
-    HOST = os.getenv("HOST", "0.0.0.0")
-    PORT = int(os.getenv("PORT", "8000"))
-    RELOAD = os.getenv("RELOAD", "false").lower() == "true"
+if __name__ == "__main__" :
+    HOST = os.getenv( "HOST", "0.0.0.0" )
+    PORT = int( os.getenv( "PORT", "8000" ) )
+    RELOAD = os.getenv( "RELOAD", "false" ).lower() == "true"
 
-    print("\n" + "=" * 60)
-    print("🚀 Starting Redline Health Bot with Uvicorn")
-    print("=" * 60)
-    print(f"📍 Host: {HOST}")
-    print(f"🔌 Port: {PORT}")
-    print(f"🔄 Auto-reload: {RELOAD}")
-    print(f"🤖 Groq Enhancement: {'ENABLED' if GroqConfig.USE_GROQ else 'DISABLED'}")
-    print("=" * 60 + "\n")
+    print( "\n" + "=" * 60 )
+    print( "🚀 Starting Redline Health Bot with Uvicorn" )
+    print( "=" * 60 )
+    print( f"📍 Host: {HOST}" )
+    print( f"🔌 Port: {PORT}" )
+    print( f"🔄 Auto-reload: {RELOAD}" )
+    print( f"🤖 Groq Enhancement: {'ENABLED' if GroqConfig.USE_GROQ else 'DISABLED'}" )
+    print( f"🔔 Alert System: ENABLED" )
+    print( "=" * 60 + "\n" )
+
+    uvicorn.run( app, host=HOST, port=PORT, reload=RELOAD )

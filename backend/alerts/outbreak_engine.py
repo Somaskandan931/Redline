@@ -1,289 +1,198 @@
 """
-Outbreak Alert Engine for Redline Health Bot
-Manages region-based health advisories with opt-in alerts
+Signal-Based Outbreak Alert Engine for Redline Health Bot
+Generates advisories dynamically from health surveillance signals
 """
+
 import json
 import logging
 from typing import Optional, Dict, List, Tuple
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
 
-class OutbreakAlertEngine:
+class SignalBasedOutbreakEngine:
     """
-    Core engine for outbreak alerts
-    
+    Signal-driven outbreak alert engine
+
     Principles:
-    - Informational only (no panic messaging)
-    - India-specific
-    - Opt-in & opt-out
-    - Source-backed
-    - No case numbers or predictions
+    - State signals → Risk category → Advisory generation
+    - No hardcoded disease content
+    - Transparent signal usage
+    - Fully dynamic & updateable
     """
-    
-    def __init__(self, advisory_store_path: str):
-        """
-        Initialize outbreak alert engine
-        
-        Args:
-            advisory_store_path: Path to advisory_store.json
-        """
-        self.advisory_store_path = advisory_store_path
-        self.advisories = []
-        self.metadata = {}
-        self._load_advisories()
-        
-        # Cooldown period (days) between alerts for same state/disease
+
+    def __init__(self, signals_path: str):
+        self.signals_path = Path(signals_path)
+        self.state_signals: Dict[str, Dict] = {}
+        self.metadata: Dict = {}
+
+        self._load_signals()
+
+        from backend.alerts.advisory_generator import DynamicAdvisoryGenerator
+        self.advisory_generator = DynamicAdvisoryGenerator()
+
+        # Cooldown period (days)
         self.alert_cooldown_days = 7
-        
-        logger.info(f"✅ Outbreak Alert Engine initialized")
-        logger.info(f"   Active advisories: {len(self.advisories)}")
-        logger.info(f"   States covered: {self.metadata.get('active_states', [])}")
-    
-    def _load_advisories(self):
-        """Load advisories from JSON file"""
+
+        logger.info("✅ Signal-Based Outbreak Engine initialized")
+        logger.info(f"   States loaded: {len(self.state_signals)}")
+
+    # ------------------------------------------------------------------
+    # SIGNAL LOADING
+    # ------------------------------------------------------------------
+
+    def _load_signals(self) -> None:
+        """Load state health signals from JSON"""
         try:
-            with open(self.advisory_store_path, 'r', encoding='utf-8') as f:
+            with self.signals_path.open("r", encoding="utf-8") as f:
                 data = json.load(f)
-            
-            self.advisories = data.get('advisories', [])
-            self.metadata = data.get('metadata', {})
-            
-            # Filter out expired advisories
-            active_advisories = []
-            today = datetime.now().date()
-            
-            for advisory in self.advisories:
-                valid_until = datetime.fromisoformat(
-                    advisory['valid_until']
-                ).date()
-                
-                if valid_until >= today:
-                    active_advisories.append(advisory)
-                else:
-                    logger.info(f"Skipping expired advisory: {advisory['id']}")
-            
-            self.advisories = active_advisories
-            logger.info(f"✅ Loaded {len(self.advisories)} active advisories")
-            
+
+            self.state_signals = data.get("states", {})
+            self.metadata = data.get("metadata", {})
+
+            logger.info(f"✅ Loaded signals for {len(self.state_signals)} states")
+
         except FileNotFoundError:
-            logger.error(f"❌ Advisory store not found: {self.advisory_store_path}")
-            self.advisories = []
+            logger.error(f"❌ Signals file not found: {self.signals_path}")
+            self.state_signals = {}
             self.metadata = {}
+
         except json.JSONDecodeError as e:
-            logger.error(f"❌ Invalid JSON in advisory store: {e}")
-            self.advisories = []
+            logger.error(f"❌ Invalid JSON format: {e}")
+            self.state_signals = {}
             self.metadata = {}
+
         except Exception as e:
-            logger.error(f"❌ Failed to load advisories: {e}")
-            self.advisories = []
+            logger.exception("❌ Failed to load signals")
+            self.state_signals = {}
             self.metadata = {}
-    
+
+    # ------------------------------------------------------------------
+    # ADVISORY GENERATION
+    # ------------------------------------------------------------------
+
     def get_advisory_for_state(
-        self, 
-        state: str, 
-        language: str = 'en'
+        self,
+        state: str,
+        language: str = "en"
     ) -> Optional[Dict]:
         """
-        Get active advisory for a state
-        
-        Args:
-            state: State name (e.g., "Tamil Nadu")
-            language: Language code (en, hi, ta, etc.)
-        
-        Returns:
-            Advisory dict or None
+        Generate advisory for a given state based on signals
         """
-        # Normalize state name
-        state_normalized = state.strip().title()
-        
-        # Find most recent advisory for state
-        matching_advisories = [
-            adv for adv in self.advisories 
-            if adv['state'] == state_normalized
-        ]
-        
-        if not matching_advisories:
-            logger.info(f"No advisories found for state: {state_normalized}")
+        state_key = state.strip()
+
+        if state_key not in self.state_signals:
+            logger.debug(f"No signals for state: {state_key}")
             return None
-        
-        # Sort by issued date (most recent first)
-        matching_advisories.sort(
-            key=lambda x: x['issued_date'], 
-            reverse=True
+
+        signals = self.state_signals[state_key]
+
+        advisory = self.advisory_generator.generate_advisory(
+            state=state_key,
+            state_signals=signals,
+            language=language
         )
-        
-        latest_advisory = matching_advisories[0]
-        
-        # Get language-specific content
-        advisory_content = latest_advisory['advisory'].get(
-            language, 
-            latest_advisory['advisory']['en']
-        )
-        
-        return {
-            'id': latest_advisory['id'],
-            'state': latest_advisory['state'],
-            'disease': latest_advisory['disease'],
-            'risk_level': latest_advisory['risk_level'],
-            'issued_date': latest_advisory['issued_date'],
-            'valid_until': latest_advisory['valid_until'],
-            'content': advisory_content,
-            'source': latest_advisory['source'],
-            'source_url': latest_advisory.get('source_url')
-        }
-    
+
+        return advisory or None
+
     def format_alert_message(
-        self, 
-        advisory: Dict, 
-        language: str = 'en'
+        self,
+        advisory: Dict,
+        language: str = "en"
     ) -> str:
-        """
-        Format advisory into user-friendly alert message
-        
-        Args:
-            advisory: Advisory dict from get_advisory_for_state()
-            language: Language code
-        
-        Returns:
-            Formatted alert message
-        """
-        content = advisory['content']
-        state = advisory['state']
-        disease = advisory['disease'].title()
-        source = advisory['source']
-        
-        # Risk level emoji
-        risk_emoji = {
-            'low': '🟢',
-            'moderate': '🟡',
-            'elevated': '🟠',
-            'high': '🔴'
-        }
-        emoji = risk_emoji.get(advisory['risk_level'], '⚠️')
-        
-        # Build message
-        message_parts = [
-            f"{emoji} *Public Health Advisory – {state}*",
-            "",
-            f"*{content['title']}*",
-            "",
-            content['message'],
-            "",
-            "*Preventive Steps:*"
-        ]
-        
-        # Add preventive steps
-        for i, step in enumerate(content['preventive_steps'], 1):
-            message_parts.append(f"{i}. {step}")
-        
-        # Add consultation guidance
-        message_parts.extend([
-            "",
-            f"*When to Consult:*",
-            content['when_to_consult'],
-            "",
-            f"_Source: {source}_"
-        ])
-        
-        # Add disclaimer
-        disclaimers = {
-            'en': "\n\n⚠️ _This is an informational advisory only. For medical concerns, please consult a healthcare professional._",
-            'hi': "\n\n⚠️ _यह केवल सूचनात्मक सलाह है। चिकित्सा संबंधी चिंताओं के लिए, कृपया स्वास्थ्य पेशेवर से परामर्श करें।_",
-            'ta': "\n\n⚠️ _இது தகவல் அறிவிப்பு மட்டுமே. மருத்துவ கவலைகளுக்கு, தயவுசெய்து சுகாதார நிபுணரை அணுகவும்._",
-            'te': "\n\n⚠️ _ఇది సమాచార సలహా మాత్రమే. వైద్య సమస్యల కోసం, దయచేసి ఆరోగ్య నిపుణుడిని సంప్రదించండి._",
-            'kn': "\n\n⚠️ _ಇದು ಮಾಹಿತಿ ಸಲಹೆ ಮಾತ್ರ. ವೈದ್ಯಕೀಯ ಕಾಳಜಿಗಳಿಗಾಗಿ, ದಯವಿಟ್ಟು ಆರೋಗ್ಯ ವೃತ್ತಿಪರರನ್ನು ಸಂಪರ್ಕಿಸಿ._",
-            'ml': "\n\n⚠️ _ഇത് വിവരദായക ഉപദേശം മാത്രമാണ്. വൈദ്യപരമായ ആശങ്കകൾക്ക്, ദയവായി ആരോഗ്യ പ്രൊഫഷണലിനെ സമീപിക്കുക._"
-        }
-        
-        message_parts.append(disclaimers.get(language, disclaimers['en']))
-        
-        return "\n".join(message_parts)
-    
+        """Format advisory for user delivery"""
+        return self.advisory_generator.format_alert_message(
+            advisory=advisory,
+            language=language
+        )
+
+    # ------------------------------------------------------------------
+    # ALERT DECISION LOGIC
+    # ------------------------------------------------------------------
+
     def should_send_alert(
-        self, 
+        self,
         user_state: str,
         last_alert_date: Optional[str],
         user_alerts_enabled: bool = True
     ) -> Tuple[bool, Optional[str]]:
         """
-        Decide if alert should be sent to user
-        
-        Args:
-            user_state: User's state
-            last_alert_date: ISO date string of last alert sent
-            user_alerts_enabled: Whether user has alerts enabled
-        
-        Returns:
-            (should_send: bool, reason: str)
+        Decide whether an alert should be sent
         """
-        # Check if alerts enabled
         if not user_alerts_enabled:
             return False, "alerts_disabled"
-        
-        # Check if there's an advisory for user's state
+
         advisory = self.get_advisory_for_state(user_state)
         if not advisory:
-            return False, "no_advisory_for_state"
-        
-        # Check cooldown period
+            return False, "no_advisory"
+
+        risk_level = advisory.get("risk_level", "low")
+        if risk_level == "low":
+            return False, "risk_low"
+
         if last_alert_date:
             try:
                 last_sent = datetime.fromisoformat(last_alert_date).date()
-                today = datetime.now().date()
-                days_since = (today - last_sent).days
-                
-                if days_since < self.alert_cooldown_days:
-                    return False, f"cooldown_active_{days_since}_days"
+                today = datetime.utcnow().date()
+                if (today - last_sent).days < self.alert_cooldown_days:
+                    return False, "cooldown_active"
             except ValueError:
-                logger.warning(f"Invalid last_alert_date: {last_alert_date}")
-        
-        # Check if advisory is new
-        if last_alert_date:
-            try:
-                last_sent = datetime.fromisoformat(last_alert_date).date()
-                advisory_date = datetime.fromisoformat(
-                    advisory['issued_date']
-                ).date()
-                
-                if advisory_date <= last_sent:
-                    return False, "advisory_not_new"
-            except ValueError:
-                pass
-        
-        return True, "send_alert"
-    
+                logger.warning("Invalid last_alert_date format")
+
+        return True, "send"
+
+    # ------------------------------------------------------------------
+    # INSPECTION & TRANSPARENCY
+    # ------------------------------------------------------------------
+
     def get_available_states(self) -> List[str]:
-        """Get list of states with active advisories"""
-        states = set(adv['state'] for adv in self.advisories)
-        return sorted(list(states))
-    
+        """States with loaded signals"""
+        return sorted(self.state_signals.keys())
+
     def get_advisory_stats(self) -> Dict:
-        """Get statistics about current advisories"""
+        """System-wide advisory statistics"""
         stats = {
-            'total_advisories': len(self.advisories),
-            'states_covered': len(self.get_available_states()),
-            'by_risk_level': {},
-            'by_disease': {},
-            'last_updated': self.metadata.get('last_updated', 'Unknown')
+            "total_states": len(self.state_signals),
+            "by_risk_level": {},
+            "last_updated": self.metadata.get("last_updated", "unknown")
         }
-        
-        # Count by risk level
-        for advisory in self.advisories:
-            risk = advisory['risk_level']
-            stats['by_risk_level'][risk] = stats['by_risk_level'].get(risk, 0) + 1
-        
-        # Count by disease
-        for advisory in self.advisories:
-            disease = advisory['disease']
-            stats['by_disease'][disease] = stats['by_disease'].get(disease, 0) + 1
-        
+
+        for state in self.state_signals:
+            advisory = self.get_advisory_for_state(state)
+            if not advisory:
+                continue
+
+            risk = advisory.get("risk_level", "unknown")
+            stats["by_risk_level"][risk] = stats["by_risk_level"].get(risk, 0) + 1
+
         return stats
-    
-    def reload_advisories(self):
-        """Reload advisories from file (for updates)"""
-        logger.info("🔄 Reloading advisories...")
-        self._load_advisories()
-        logger.info(f"✅ Reload complete: {len(self.advisories)} active advisories")
+
+    def reload_signals(self) -> None:
+        """Reload signals from disk"""
+        logger.info("🔄 Reloading health signals")
+        self._load_signals()
+
+    def get_signal_transparency_report(
+        self,
+        state: str
+    ) -> Optional[Dict]:
+        """
+        Transparency report for debugging & audits
+        """
+        if state not in self.state_signals:
+            return None
+
+        signals = self.state_signals[state]
+        advisory = self.get_advisory_for_state(state)
+
+        return {
+            "state": state,
+            "signals_used": signals,
+            "inferred_categories": advisory.get("inferred_categories", []) if advisory else [],
+            "risk_level": advisory.get("risk_level", "none") if advisory else "none",
+            "sources": signals.get("__sources__", []),
+            "signals_last_updated": signals.get("last_updated"),
+            "engine_last_updated": self.metadata.get("last_updated")
+        }
