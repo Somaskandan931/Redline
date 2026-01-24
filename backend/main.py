@@ -22,6 +22,13 @@ import uvicorn
 # Import our custom classes
 from backend.knowledge_base import HealthKnowledgeBase
 from backend.response_generator import OriginalHealthResponseGenerator
+from backend.safety_handlers import (
+    EnhancedSafetyChecker,
+    TreatmentBlocker,
+    AmbiguousQueryHandler,
+    UnknownDiseaseHandler
+)
+from backend.command_handler import CommandHandler
 
 # Configure logging
 logging.basicConfig(
@@ -270,86 +277,215 @@ NEVER:
 # Hybrid Decision Engine
 # ========================
 class HybridDecisionEngine :
-    """Decides when to use IndicBERT vs Groq"""
+    """ENHANCED: Decides when to use IndicBERT vs Groq with multi-query detection"""
 
     @staticmethod
     def should_use_groq (
             user_query: str,
             bert_confidence: float,
             intent: str,
+            diseases: Optional[List[str]] = None,
             conversation_context: Optional[List] = None
     ) -> Tuple[bool, str] :
+        """
+        Decide whether to use Groq LLM or local IndicBERT
+
+        Args:
+            user_query: User's input text
+            bert_confidence: Confidence score from IndicBERT
+            intent: Predicted intent
+            diseases: List of extracted diseases
+            conversation_context: Previous conversation history
+
+        Returns:
+            (use_groq: bool, reason: str)
+        """
         if not GroqConfig.USE_GROQ :
             return False, "groq_disabled"
 
-        # NEW: Detect multi-part queries (multiple questions)
+        # ========================================
+        # NEW: Multi-Disease Query Detection
+        # ========================================
+        if diseases and len( diseases ) > 1 :
+            return True, f"multi_disease_query_{len( diseases )}_diseases"
+
+        # ========================================
+        # NEW: Multi-Part Query Detection
+        # ========================================
         multi_part_indicators = [
             'and how', 'also tell', 'what about', 'plus',
-            'as well as', 'along with', 'moreover',
-            'और', 'तथा', 'भी'  # Hindi equivalents
+            'as well as', 'along with', 'moreover', 'furthermore',
+            'and', 'also', 'additionally',
+            # Hindi
+            'और', 'तथा', 'भी', 'साथ ही',
+            # Tamil
+            'மற்றும்', 'அத்துடன்',
+            # Telugu
+            'మరియు', 'కూడా',
+            # Kannada
+            'ಮತ್ತು', 'ಕೂಡ',
+            # Malayalam
+            'കൂടാതെ', 'ഒപ്പം'
         ]
 
         if any( indicator in user_query.lower() for indicator in multi_part_indicators ) :
-            return True, "multi_part_query"
+            # Additional check: ensure it's not just a simple compound sentence
+            if user_query.count( '?' ) > 1 or len( user_query.split() ) > 15 :
+                return True, "multi_part_query"
 
-        # Check for multiple question marks
-        if user_query.count( '?' ) > 1 :
-            return True, "multiple_questions"
+        # ========================================
+        # NEW: Multiple Question Detection
+        # ========================================
+        question_count = user_query.count( '?' )
+        if question_count > 1 :
+            return True, f"multiple_questions_{question_count}"
 
+        # Check for multiple sentences (even without question marks)
+        sentences = user_query.split( '.' )
+        sentences = [s.strip() for s in sentences if s.strip()]
+        if len( sentences ) > 2 :
+            return True, f"multi_sentence_query_{len( sentences )}_sentences"
+
+        # ========================================
+        # EXISTING: Low Confidence Detection
+        # ========================================
         if GroqConfig.USE_GROQ_FOR_LOW_CONFIDENCE :
             if bert_confidence < GroqConfig.CONFIDENCE_THRESHOLD :
                 return True, f"low_confidence_{bert_confidence:.2f}"
 
+        # ========================================
+        # EXISTING: Complex Query Detection
+        # ========================================
         if GroqConfig.USE_GROQ_FOR_COMPLEX_QUERIES :
             query_length = len( user_query )
-            if query_length > 100 :
-                return True, "complex_query"
+            word_count = len( user_query.split() )
 
+            # Enhanced complexity detection
+            if query_length > 150 or word_count > 25 :
+                return True, f"complex_query_length_{word_count}_words"
+
+        # ========================================
+        # NEW: Comparative Query Detection
+        # ========================================
+        comparative_keywords = [
+            'difference', 'compare', 'versus', 'vs', 'better', 'worse',
+            'अंतर', 'तुलना', 'बेहतर', 'வித்தியாசம்', 'తేడా', 'ವ್ಯತ್ಯಾಸ'
+        ]
+        if any( keyword in user_query.lower() for keyword in comparative_keywords ) :
+            return True, "comparative_query"
+
+        # ========================================
+        # EXISTING: Follow-up Question Detection
+        # ========================================
         if GroqConfig.USE_GROQ_FOR_FOLLOWUPS :
             if conversation_context and len( conversation_context ) > 1 :
-                followup_words = ['also', 'what about', 'and', 'moreover', 'तो', 'फिर']
+                followup_words = [
+                    'also', 'what about', 'and', 'moreover', 'then',
+                    'तो', 'फिर', 'பின்னர்', 'తరువాత', 'ನಂತರ', 'പിന്നീട്'
+                ]
                 if any( word in user_query.lower() for word in followup_words ) :
                     return True, "followup_question"
 
-        ambiguous_intents = ['general_info', 'medical_query']
+        # ========================================
+        # EXISTING: Ambiguous Intent Detection
+        # ========================================
+        ambiguous_intents = ['general_info', 'medical_query', 'other']
         if intent in ambiguous_intents and bert_confidence < 0.75 :
             return True, "ambiguous_intent"
 
-        return False, "high_confidence_local"
+        # ========================================
+        # NEW: No Disease Extracted but High Confidence
+        # ========================================
+        if not diseases and bert_confidence < 0.85 :
+            return True, "no_disease_extracted"
+
+        # Default: Use local IndicBERT
+        return False, f"high_confidence_local_{bert_confidence:.2f}"
 
     @staticmethod
     def explain_decision ( use_groq: bool, reason: str, lang: str = 'en' ) -> Optional[str] :
+        """
+        ENHANCED: Generate user-friendly explanation for LLM usage
+
+        Returns:
+            Human-readable explanation or None
+        """
         if not use_groq :
             return None
+
         explanations = {
             'en' : {
                 'low_confidence' : "🤔 Let me think more carefully about this...",
                 'complex_query' : "🧠 This is a detailed question, analyzing thoroughly...",
-                'multi_part_query' : "🔍 You asked multiple things, let me address all of them...",
+                'multi_part_query' : "📋 You asked multiple things, let me address all of them...",
                 'multiple_questions' : "📝 Processing your multiple questions...",
+                'multi_disease_query' : "🏥 Analyzing multiple diseases for you...",
+                'comparative_query' : "⚖️ Comparing the information for you...",
                 'followup_question' : "💭 Considering your follow-up...",
-                'ambiguous_intent' : "🔎 Let me understand your question better..."
+                'ambiguous_intent' : "🔎 Let me understand your question better...",
+                'no_disease_extracted' : "🤖 Using advanced AI to help with your query...",
+                'multi_sentence_query' : "📖 Processing your detailed query..."
             },
             'hi' : {
                 'low_confidence' : "🤔 मुझे इस बारे में और सोचने दीजिए...",
                 'complex_query' : "🧠 यह विस्तृत प्रश्न है, गहराई से विश्लेषण कर रहा हूं...",
-                'multi_part_query' : "🔍 आपने कई चीजें पूछीं, मैं सभी का उत्तर दूंगा...",
+                'multi_part_query' : "📋 आपने कई चीजें पूछीं, मैं सभी का उत्तर दूंगा...",
+                'multiple_questions' : "📝 आपके कई सवालों पर काम कर रहा हूं...",
+                'multi_disease_query' : "🏥 कई बीमारियों का विश्लेषण कर रहा हूं...",
+                'comparative_query' : "⚖️ आपके लिए तुलना कर रहा हूं...",
                 'followup_question' : "💭 आपके अगले सवाल पर विचार कर रहा हूं...",
-                'ambiguous_intent' : "🔎 आपके सवाल को बेहतर समझने दें..."
+                'ambiguous_intent' : "🔎 आपके सवाल को बेहतर समझने दें...",
+                'no_disease_extracted' : "🤖 उन्नत AI का उपयोग कर रहा हूं...",
+                'multi_sentence_query' : "📖 आपके विस्तृत प्रश्न पर काम कर रहा हूं..."
+            },
+            'ta' : {
+                'multi_part_query' : "📋 நீங்கள் பல விஷயங்களைக் கேட்டீர்கள், அனைத்திற்கும் பதிலளிக்கிறேன்...",
+                'multi_disease_query' : "🏥 பல நோய்களை பகுப்பாய்வு செய்கிறேன்...",
+                'comparative_query' : "⚖️ உங்களுக்காக ஒப்பிட்டுப் பார்க்கிறேன்..."
             }
         }
+
         lang_explanations = explanations.get( lang, explanations['en'] )
+
+        # Try to find the most specific match
         for key in lang_explanations :
             if key in reason :
                 return lang_explanations[key]
-        return None
 
+        # Fallback
+        return "🤖 Using advanced AI for better response..."
+
+    @staticmethod
+    def get_decision_metadata ( reason: str ) -> Dict :
+        """
+        NEW: Return structured metadata about the decision
+
+        Useful for logging and analytics
+        """
+        return {
+            'decision_type' : reason.split( '_' )[0],
+            'reason' : reason,
+            'requires_llm' : True,
+            'complexity_level' : HybridDecisionEngine._assess_complexity( reason )
+        }
+
+    @staticmethod
+    def _assess_complexity ( reason: str ) -> str :
+        """Assess query complexity level"""
+        if 'multi_disease' in reason or 'comparative' in reason :
+            return 'high'
+        elif 'multi_part' in reason or 'multiple' in reason :
+            return 'medium'
+        elif 'low_confidence' in reason :
+            return 'low'
+        else :
+            return 'standard'
 
 # ========================
 # Enhanced Response Generator (Hybrid)
 # ========================
 class HybridHealthResponseGenerator :
-    """FIXED: Enhanced response generator with multi-question support"""
+    """ENHANCED: Response generator with multi-disease and safety support"""
 
     def __init__ ( self, kb, original_generator ) :
         self.kb = kb
@@ -367,20 +503,29 @@ class HybridHealthResponseGenerator :
             predicted_label: str = None,
             user_id: int = 0
     ) -> str :
+        """
+        ENHANCED: Generate response with multi-disease support and LLM fallback
+        """
         detected_lang = self.original_generator.lang_detector.detect( user_input )
 
+        # Safety check
         is_unsafe, unsafe_type = self.original_generator.safety_checker.is_unsafe_query( user_input )
         if is_unsafe :
             return self.original_generator._handle_unsafe_query( detected_lang )
 
-        # FIXED: Extract ALL diseases for multi-question queries
+        # ========================================
+        # ENHANCED: Extract ALL diseases
+        # ========================================
         all_diseases = self.original_generator.entity_extractor.extract_all_diseases( user_input )
         primary_disease = all_diseases[0] if all_diseases else None
 
         conversation_context = self.conversation_history.get( user_id, [] )
 
+        # ========================================
+        # ENHANCED: Decision with disease list
+        # ========================================
         use_groq, reason = self.decision_engine.should_use_groq(
-            user_input, confidence, intent, conversation_context
+            user_input, confidence, intent, all_diseases, conversation_context
         )
 
         logger.info(
@@ -389,6 +534,9 @@ class HybridHealthResponseGenerator :
             f"diseases: {all_diseases})"
         )
 
+        # ========================================
+        # Route to appropriate generator
+        # ========================================
         if use_groq :
             response = await self._generate_with_groq(
                 user_input, intent, all_diseases, detected_lang, confidence, user_id, reason
@@ -398,25 +546,36 @@ class HybridHealthResponseGenerator :
                 intent, primary_disease, confidence, user_input, detected_lang
             )
 
+        # Update conversation history
         self._update_conversation_history( user_id, user_input, response )
+
         return response
 
     async def _generate_with_groq (
             self,
             user_input: str,
             intent: str,
-            diseases: List[str],  # CHANGED: Now accepts list of diseases
+            diseases: List[str],
             language: str,
             confidence: float,
             user_id: int,
             reason: str
     ) -> str :
+        """
+        ENHANCED: Generate response using Groq LLM with multi-disease support
+        """
+        # Show thinking indicator
         thinking_msg = self.decision_engine.explain_decision( True, reason, language )
 
-        # FIXED: Handle multiple diseases for multi-question queries
+        # ========================================
+        # ENHANCED: Handle multiple diseases
+        # ========================================
         if not diseases :
-            logger.warning( "No diseases extracted - falling back to local response" )
-            return self._generate_with_local( intent, None, confidence, user_input, language )
+            logger.warning( "⚠️ No diseases extracted - attempting LLM without KB context" )
+            # Try LLM anyway for general health queries
+            return await self._groq_fallback_no_disease(
+                user_input, intent, language, confidence, user_id
+            )
 
         # Map intent to KB field
         intent_kb_map = {
@@ -430,13 +589,17 @@ class HybridHealthResponseGenerator :
         }
         kb_field = intent_kb_map.get( intent, 'symptoms' )
 
-        # NEW: Collect KB info for ALL mentioned diseases
+        # ========================================
+        # NEW: Collect KB info for ALL diseases
+        # ========================================
         kb_info_parts = []
+        missing_diseases = []
+
         for disease in diseases :
             if self.kb.has_disease( disease ) :
                 info = self.kb.get_disease_info( disease, kb_field, confidence=confidence )
 
-                # If no info for this field, try symptoms as fallback
+                # Fallback to symptoms if requested field is empty
                 if not info and kb_field != 'symptoms' :
                     logger.info( f"No KB info for {disease}/{kb_field}, trying symptoms" )
                     info = self.kb.get_disease_info( disease, 'symptoms', confidence=confidence )
@@ -444,18 +607,31 @@ class HybridHealthResponseGenerator :
                 if info :
                     kb_info_parts.append( f"**{disease.title()}**:\n{info}" )
                 else :
-                    logger.warning( f"No KB info available for {disease}" )
+                    logger.warning( f"⚠️ No KB info available for {disease}" )
+                    missing_diseases.append( disease )
             else :
-                logger.warning( f"Disease '{disease}' not in KB" )
+                logger.warning( f"⚠️ Disease '{disease}' not in KB" )
+                missing_diseases.append( disease )
 
+        # If no KB info found for ANY disease, try LLM without context
         if not kb_info_parts :
-            logger.warning( "No KB info for any disease - falling back to local response" )
-            return self._generate_with_local( intent, diseases[0], confidence, user_input, language )
+            logger.warning( "⚠️ No KB info for any disease - using LLM without KB context" )
+            return await self._groq_fallback_no_disease(
+                user_input, intent, language, confidence, user_id
+            )
 
-        # Combine all KB info
+        # ========================================
+        # NEW: Combine all KB info
+        # ========================================
         combined_kb_info = "\n\n---\n\n".join( kb_info_parts )
 
+        # Add note about missing diseases
+        if missing_diseases :
+            combined_kb_info += f"\n\n**Note**: Limited information available for: {', '.join( missing_diseases )}"
+
+        # ========================================
         # Call Groq API
+        # ========================================
         async with self.groq_client as client :
             result = await client.generate_health_response(
                 user_query=user_input,
@@ -466,18 +642,64 @@ class HybridHealthResponseGenerator :
                 user_id=user_id
             )
 
+        # ========================================
+        # ENHANCED: Process response with safety
+        # ========================================
         if result["success"] :
             response = result["response"]
+
+            # Apply safety filter
+            response = self._apply_safety_filter( response, language )
+
+            # Add metadata for low confidence
             if confidence < GroqConfig.CONFIDENCE_THRESHOLD :
                 metadata = f"\n\n_✨ Enhanced AI response (Confidence: {confidence:.0%})_"
                 response += metadata
+
+            # Add token usage info (optional, for debugging)
             logger.info(
-                f"✅ Groq response generated (tokens: {result.get( 'usage', {} ).get( 'total_tokens', 'N/A' )})"
+                f"✅ Groq response generated "
+                f"(tokens: {result.get( 'usage', {} ).get( 'total_tokens', 'N/A' )}, "
+                f"diseases: {len( diseases )})"
             )
+
             return response
         else :
-            logger.warning( f"Groq failed ({result['error']}), falling back to local response" )
-            return self._generate_with_local( intent, diseases[0], confidence, user_input, language )
+            # Groq failed, fallback to local
+            logger.warning( f"⚠️ Groq failed ({result['error']}), falling back to local" )
+            return self._generate_with_local(
+                intent, diseases[0], confidence, user_input, language
+            )
+
+    async def _groq_fallback_no_disease (
+            self,
+            user_input: str,
+            intent: str,
+            language: str,
+            confidence: float,
+            user_id: int
+    ) -> str :
+        """
+        NEW: Use Groq LLM without KB context (for queries with no disease detected)
+        """
+        async with self.groq_client as client :
+            result = await client.generate_health_response(
+                user_query=user_input,
+                intent=intent,
+                disease=None,
+                kb_info="No specific disease knowledge base available. Provide general health guidance.",
+                language=language,
+                user_id=user_id
+            )
+
+        if result["success"] :
+            response = result["response"]
+            response = self._apply_safety_filter( response, language )
+            response += "\n\n_⚠️ This is general guidance. Please consult a healthcare professional._"
+            return response
+        else :
+            # Ultimate fallback
+            return self._generate_with_local( intent, None, confidence, user_input, language )
 
     def _generate_with_local (
             self,
@@ -487,6 +709,7 @@ class HybridHealthResponseGenerator :
             user_input: str,
             language: str
     ) -> str :
+        """Use local IndicBERT response generator"""
         return self.original_generator.generate_response(
             intent=intent,
             confidence=confidence,
@@ -494,16 +717,60 @@ class HybridHealthResponseGenerator :
             predicted_label=disease
         )
 
+    def _apply_safety_filter ( self, response: str, language: str ) -> str :
+        """
+        NEW: Apply safety filters to LLM-generated responses
+
+        Ensures medical safety and appropriateness
+        """
+        # Remove any medication dosages (basic regex)
+        import re
+
+        # Pattern for dosages like "500mg", "2 tablets", etc.
+        dosage_patterns = [
+            r'\d+\s*mg',
+            r'\d+\s*ml',
+            r'\d+\s*tablets?',
+            r'\d+\s*capsules?',
+            r'\d+\s*doses?'
+        ]
+
+        for pattern in dosage_patterns :
+            response = re.sub( pattern, '[consult doctor for dosage]', response, flags=re.IGNORECASE )
+
+        # Flag potentially unsafe content
+        unsafe_keywords = ['surgery', 'operation', 'prescription', 'dosage']
+        for keyword in unsafe_keywords :
+            if keyword.lower() in response.lower() :
+                logger.warning( f"⚠️ Response contains potentially unsafe keyword: {keyword}" )
+
+        return response
+
     def _update_conversation_history ( self, user_id: int, user_input: str, response: str ) :
+        """Update conversation history for context"""
         history = self.conversation_history[user_id]
         history.append( {
             "user" : user_input,
             "bot" : response,
             "timestamp" : datetime.now()
         } )
+
+        # Keep only last 5 exchanges
         if len( history ) > 5 :
             self.conversation_history[user_id] = history[-5 :]
 
+    def clear_history ( self, user_id: int ) :
+        """NEW: Clear conversation history for a user"""
+        if user_id in self.conversation_history :
+            del self.conversation_history[user_id]
+            logger.info( f"✅ Cleared conversation history for user {user_id}" )
+
+    def get_stats ( self ) -> Dict :
+        """NEW: Get usage statistics"""
+        return {
+            'total_users' : len( self.conversation_history ),
+            'total_conversations' : sum( len( h ) for h in self.conversation_history.values() )
+        }
 
 # ========================
 # FastAPI Application
@@ -594,70 +861,158 @@ async def send_telegram_message(chat_id: int, text: str):
             logger.error(f"Telegram sendMessage failed: {resp.status_code} - {await resp.text()}")
 
 
-@app.post("/webhook")
-async def telegram_webhook(request: Request):
-    try:
+@app.post( "/webhook" )
+async def telegram_webhook ( request: Request ) :
+    """Enhanced webhook handler with comprehensive query processing"""
+    try :
         update = await request.json()
-        logger.info(f"Received webhook update: {update}")
+        logger.info( f"Received webhook update: {update}" )
 
-        message = update.get("message")
-        if not message:
-            return {"ok": True}
+        message = update.get( "message" )
+        if not message :
+            return {"ok" : True}
 
         chat_id = message["chat"]["id"]
-        text = message.get("text", "").strip()
+        text = message.get( "text", "" ).strip()
         telegram_user_id = message["from"]["id"]
 
-        # ---- BASIC COMMAND HANDLING ----
-        if text == "/start":
+        if not text :
+            return {"ok" : True}
+
+        # ========== NEW: Command Handling ==========
+        if CommandHandler.is_command( text ) :
+            if text.lower() == '/clear' :
+                if hybrid_generator :
+                    hybrid_generator.clear_history( telegram_user_id )
+                reply = CommandHandler.get_command_response( '/clear', 'en' )
+            else :
+                reply = CommandHandler.get_command_response( text.lower(), 'en' )
+
+            if reply :
+                await send_telegram_message( chat_id, reply )
+                return {"ok" : True}
+
+        # ========== NEW: Basic Greetings ==========
+        greeting_response = CommandHandler.handle_basic_greeting( text, 'en' )
+        if greeting_response :
+            await send_telegram_message( chat_id, greeting_response )
+            return {"ok" : True}
+
+        # ========== Check if generators initialized ==========
+        if not hybrid_generator or not original_generator :
+            logger.error( "Generators NOT initialized!" )
             reply = (
-                "🏥 *Welcome to Redline Health Bot*\n\n"
-                "Ask me about:\n"
-                "• Symptoms\n"
-                "• Prevention\n"
-                "• Home care\n\n"
-                "_This bot provides health awareness, not diagnosis._"
+                "⚠️ *System Starting Up*\n\n"
+                "The AI engine is still initializing. Please try again in a moment.\n\n"
+                "_This usually takes 10-15 seconds after server restart._"
             )
-            await send_telegram_message(chat_id, reply)
-            return {"ok": True}
+            await send_telegram_message( chat_id, reply )
+            return {"ok" : True}
 
-        # ---- HYBRID AI RESPONSE (MODEL + KB + GROQ) ----
-        try:
-            if not hybrid_generator or not original_generator:
-                logger.error("Hybrid or original generator NOT initialized!")
-                reply = "⚠️ AI engine is still starting. Please try again in a moment."
-            else:
-                # 🔥 REAL MODEL INFERENCE
-                prediction = original_generator.predict(text)
+        # ========== NEW: Enhanced Safety Check ==========
+        safety_checker = EnhancedSafetyChecker()
+        is_unsafe, unsafe_type = safety_checker.is_unsafe_query( text )
 
-                intent = prediction.get("intent", "general_info")
-                confidence = float(prediction.get("confidence", 0.0))
-                predicted_label = prediction.get("label")
+        if is_unsafe :
+            reply = safety_checker.get_crisis_response( unsafe_type, 'en' )
+            await send_telegram_message( chat_id, reply )
+            logger.warning( f"⚠️ SAFETY ALERT - User {telegram_user_id}: {unsafe_type}" )
+            return {"ok" : True}
 
-                logger.info(
-                    f"Local Inference → intent={intent}, "
-                    f"confidence={confidence:.3f}, label={predicted_label}"
-                )
+        # ========== Model Prediction (your existing code) ==========
+        try :
+            prediction = original_generator.predict( text )
 
-                reply = await hybrid_generator.generate_response(
-                    intent=intent,
-                    confidence=confidence,
-                    user_input=text,
-                    predicted_label=predicted_label,
-                    user_id=telegram_user_id
-                )
+            intent = prediction.get( "intent", "general_info" )
+            confidence = float( prediction.get( "confidence", 0.0 ) )
+            predicted_label = prediction.get( "label" )
 
-        except Exception as e:
-            logger.exception("Hybrid AI processing failed")
-            reply = "⚠️ Sorry, I had trouble processing your question. Please try again."
+            logger.info(
+                f"📊 Prediction → intent={intent}, "
+                f"confidence={confidence:.3f}, label={predicted_label}"
+            )
 
-        await send_telegram_message(chat_id, reply)
-        return {"ok": True}
+        except Exception as e :
+            logger.exception( "Model prediction failed" )
+            reply = (
+                "⚠️ Sorry, I had trouble processing your question.\n\n"
+                "Please try:\n"
+                "• Rephrasing your question\n"
+                "• Being more specific\n"
+                "• Typing /help for examples"
+            )
+            await send_telegram_message( chat_id, reply )
+            return {"ok" : True}
 
-    except Exception as e:
-        logger.exception("Webhook error")
-        raise HTTPException(status_code=500, detail=str(e))
+        # ========== NEW: Treatment Query Blocking ==========
+        blocker = TreatmentBlocker()
+        if blocker.is_treatment_query( text, intent ) :
+            extractor = original_generator.entity_extractor
+            disease = extractor.extract_disease( text, predicted_label )
 
+            reply = blocker.get_treatment_block_message( disease, 'en' )
+            await send_telegram_message( chat_id, reply )
+
+            logger.info( f"🚫 Blocked treatment query for disease: {disease}" )
+            return {"ok" : True}
+
+        # ========== NEW: Ambiguous Query Handling ==========
+        ambiguous_handler = AmbiguousQueryHandler()
+        if ambiguous_handler.is_ambiguous( text, confidence ) :
+            reply = ambiguous_handler.get_clarification_request( text, 'en' )
+            await send_telegram_message( chat_id, reply )
+
+            logger.info( f"❓ Ambiguous query: '{text}'" )
+            return {"ok" : True}
+
+        # ========== NEW: Unknown Disease Handling ==========
+        extractor = original_generator.entity_extractor
+        all_diseases = extractor.extract_all_diseases( text )
+        primary_disease = all_diseases[0] if all_diseases else None
+
+        unknown_handler = UnknownDiseaseHandler()
+        if primary_disease and unknown_handler.is_unknown_disease( primary_disease, all_diseases ) :
+            reply = unknown_handler.get_unknown_disease_message( primary_disease, 'en' )
+            await send_telegram_message( chat_id, reply )
+
+            logger.info( f"ℹ️ Unknown disease query: {primary_disease}" )
+            return {"ok" : True}
+
+        # ========== Generate AI Response (your existing code) ==========
+        try :
+            reply = await hybrid_generator.generate_response(
+                intent=intent,
+                confidence=confidence,
+                user_input=text,
+                predicted_label=predicted_label,
+                user_id=telegram_user_id
+            )
+
+            logger.info( f"✅ Generated response for user {telegram_user_id}" )
+
+        except Exception as e :
+            logger.exception( "Response generation failed" )
+            reply = (
+                "⚠️ I encountered an error while processing your question.\n\n"
+                "*Please try:*\n"
+                "• Asking a simpler question\n"
+                "• Being more specific about the disease\n"
+                "• Using /help for example questions"
+            )
+
+        # ========== Send Response ==========
+        await send_telegram_message( chat_id, reply )
+
+        logger.info(
+            f"✅ Interaction complete - User: {telegram_user_id}, "
+            f"Intent: {intent}, Diseases: {all_diseases}"
+        )
+
+        return {"ok" : True}
+
+    except Exception as e :
+        logger.exception( "Webhook processing error" )
+        raise HTTPException( status_code=500, detail=str( e ) )
 
 
 @app.post("/api/chat")

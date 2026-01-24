@@ -88,7 +88,7 @@ class SafetyChecker :
 
 
 class EntityExtractor :
-    """FIXED: Extract actual disease names, never return model labels"""
+    """ENHANCED: Extract actual disease names with multi-disease support"""
 
     def __init__ ( self ) :
         # Disease aliases mapping (English + Indian languages)
@@ -133,7 +133,12 @@ class EntityExtractor :
             'pneumonia' : [
                 'pneumonia', 'निमोनिया', 'நிமோனியா', 'న్యుమోనియా', 'ನ್ಯುಮೋನಿಯಾ',
                 'ന്യുമോണിയ', 'নিউমোনিয়া', 'ન્યુમોનિયા'
-            ]
+            ],
+            # NEW: Extended disease coverage
+            'ebola' : ['ebola', 'इबोला', 'எபோலா'],
+            'zika' : ['zika', 'zika virus', 'जीका', 'ஜிகா'],
+            'cancer' : ['cancer', 'कैंसर', 'புற்றுநோய்'],
+            'diabetes' : ['diabetes', 'मधुमेह', 'நீரிழிவு']
         }
 
         # Model labels that should NEVER be returned as diseases
@@ -141,7 +146,7 @@ class EntityExtractor :
 
     def extract_disease ( self, text: str, predicted_label: str = None ) -> Optional[str] :
         """
-        Extract disease name from text
+        Extract disease name from text (LEGACY - use extract_all_diseases for new code)
 
         CRITICAL: Never return model labels like 'disease', 'drug', etc.
         Always return actual disease names or None.
@@ -165,20 +170,44 @@ class EntityExtractor :
         return None
 
     def extract_all_diseases ( self, text: str ) -> List[str] :
-        """Extract ALL diseases mentioned in text (for multi-question queries)"""
+        """
+        ENHANCED: Extract ALL diseases mentioned in text (for multi-question queries)
+
+        Returns:
+            List of unique disease names found in the text
+        """
         text_lower = text.lower()
         found_diseases = []
 
+        # Check each disease and its aliases
         for disease, aliases in self.disease_aliases.items() :
             for alias in aliases :
                 if alias.lower() in text_lower :
                     if disease not in found_diseases :
                         found_diseases.append( disease )
-                    break
+                        logger.info( f"✅ Found disease: {disease} (matched: '{alias}')" )
+                    break  # Move to next disease after first match
+
+        # Sort by order of appearance in text (optional but nice)
+        if len( found_diseases ) > 1 :
+            found_diseases.sort( key=lambda d : text_lower.find(
+                next( a for a in self.disease_aliases[d] if a.lower() in text_lower )
+            ) )
 
         logger.info( f"✅ Extracted {len( found_diseases )} diseases: {found_diseases}" )
         return found_diseases
 
+    def has_multiple_diseases ( self, text: str ) -> bool :
+        """Check if text mentions multiple diseases"""
+        return len( self.extract_all_diseases( text ) ) > 1
+
+    def is_comparative_query ( self, text: str ) -> bool :
+        """Detect if user is comparing diseases"""
+        comparative_words = [
+            'difference', 'compare', 'versus', 'vs', 'different',
+            'अंतर', 'तुलना', 'வித்தியாசம்', 'తేడా'
+        ]
+        return any( word in text.lower() for word in comparative_words )
 
 class OriginalHealthResponseGenerator :
     """Enhanced response generator with multi-language support"""
