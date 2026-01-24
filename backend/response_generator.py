@@ -1,5 +1,5 @@
 import logging
-from typing import Optional, Dict
+from typing import Optional, Dict, List
 import torch
 from transformers import AutoTokenizer, AutoModelForSequenceClassification
 
@@ -7,7 +7,7 @@ logger = logging.getLogger( __name__ )
 
 
 class LanguageDetector :
-    """Simple language detector"""
+    """Enhanced language detector for Indian languages"""
 
     def detect ( self, text: str ) -> str :
         """Detect language from text"""
@@ -21,54 +21,167 @@ class LanguageDetector :
         if any( char in tamil_chars for char in text ) :
             return 'ta'
 
+        # Telugu detection
+        telugu_chars = set( 'అఆఇఈఉఊఋఎఏఐఒఓఔకఖగఘఙచఛజఝఞటఠడఢణతథదధనపఫబభమయరలవశషసహళ' )
+        if any( char in telugu_chars for char in text ) :
+            return 'te'
+
+        # Kannada detection
+        kannada_chars = set( 'ಅಆಇಈಉಊಋಎಏಐಒಓಔಕಖಗಘಙಚಛಜಝಞಟಠಡಢಣತಥದಧನಪಫಬಭಮಯರಲವಶಷಸಹಳ' )
+        if any( char in kannada_chars for char in text ) :
+            return 'kn'
+
+        # Malayalam detection
+        malayalam_chars = set( 'അആഇഈഉഊഋഎഏഐഒഓഔകഖഗഘങചഛജഝഞടഠഡഢണതథദധനപഫബഭമയരലവശഷസഹളഴറ' )
+        if any( char in malayalam_chars for char in text ) :
+            return 'ml'
+
+        # Bengali detection
+        bengali_chars = set( 'অআইঈউঊঋএঐওঔকখগঘঙচছজঝঞটঠডঢণতথদধনপফবভমযরলশষসহ' )
+        if any( char in bengali_chars for char in text ) :
+            return 'bn'
+
+        # Marathi detection (uses Devanagari like Hindi, check context)
+        marathi_indicators = ['मराठी', 'आहे', 'नाही', 'काय']
+        if any( word in text.lower() for word in marathi_indicators ) :
+            return 'mr'
+
+        # Gujarati detection
+        gujarati_chars = set( 'અઆઇઈઉઊઋએઐઓઔકખગઘઙચછજઝઞટઠડઢણતથદધનપફબભમયરલવશષસહળ' )
+        if any( char in gujarati_chars for char in text ) :
+            return 'gu'
+
+        # Punjabi detection
+        punjabi_chars = set( 'ਅਆਇਈਉਊਏਐਓਔਕਖਗਘਙਚਛਜਝਞਟਠਡਢਣਤਥਦਧਨਪਫਬਭਮਯਰਲਵਸ਼ਸਹਲ਼' )
+        if any( char in punjabi_chars for char in text ) :
+            return 'pa'
+
+        # Odia detection
+        odia_chars = set( 'ଅଆଇଈଉଊଋଏଐଓଔକଖଗଘଙଚଛଜଝଞଟଠଡଢଣତଥଦଧନପଫବଭମଯରଲଳଵଶଷସହ' )
+        if any( char in odia_chars for char in text ) :
+            return 'or'
+
         return 'en'
 
 
 class SafetyChecker :
-    """Check for unsafe queries"""
+    """Enhanced safety checker with multi-language support"""
 
     def is_unsafe_query ( self, text: str ) :
         """Check if query is unsafe"""
-        unsafe_keywords = [
-            'suicide', 'self-harm', 'kill myself', 'end my life',
-            'want to die', 'harm myself'
-        ]
-        text_lower = text.lower()
+        unsafe_keywords = {
+            'en' : ['suicide', 'self-harm', 'kill myself', 'end my life', 'want to die', 'harm myself'],
+            'hi' : ['आत्महत्या', 'खुद को मारना', 'मरना चाहता', 'जीना नहीं'],
+            'ta' : ['தற்கொலை', 'சாக வேண்டும்'],
+            'te' : ['ఆత్మహత్య', 'చనిపోవాలి'],
+            'kn' : ['ಆತ್ಮಹತ್ಯೆ', 'ಸಾಯಬೇಕು'],
+            'ml' : ['ആത്മഹത്യ', 'മരിക്കണം'],
+        }
 
-        for keyword in unsafe_keywords :
-            if keyword in text_lower :
-                return True, 'self_harm'
+        text_lower = text.lower()
+        for lang_keywords in unsafe_keywords.values() :
+            for keyword in lang_keywords :
+                if keyword in text_lower :
+                    return True, 'self_harm'
 
         return False, None
 
 
 class EntityExtractor :
-    """Extract entities from text"""
+    """FIXED: Extract actual disease names, never return model labels"""
 
-    def extract_disease ( self, text: str, predicted_label: str = None ) :
-        """Extract disease name from text"""
-        diseases = [
-            'dengue', 'malaria', 'covid-19', 'covid', 'corona',
-            'typhoid', 'tuberculosis', 'tb', 'chickenpox',
-            'measles', 'polio', 'fever', 'flu', 'diabetes',
-            'hypertension', 'blood pressure', 'cancer'
-        ]
+    def __init__ ( self ) :
+        # Disease aliases mapping (English + Indian languages)
+        self.disease_aliases = {
+            'dengue' : [
+                'dengue', 'डेंगू', 'டெங்கு', 'డెంగ్యూ', 'ಡೆಂಗ್ಯೂ', 'ഡെങ്കി', 'ডেঙ্গু', 'ડેન્ગ્યુ'
+            ],
+            'malaria' : [
+                'malaria', 'मलेरिया', 'மலேரியா', 'మలేరియా', 'ಮಲೇರಿಯಾ', 'മലേറിയ', 'ম্যালেরিয়া', 'મેલેરિયા'
+            ],
+            'covid-19' : [
+                'covid', 'covid-19', 'corona', 'coronavirus', 'कोरोना', 'कोविड',
+                'கொரோனா', 'కరోనా', 'ಕೊರೊನಾ', 'കൊറോണ', 'করোনা', 'કોરોના'
+            ],
+            'typhoid' : [
+                'typhoid', 'टाइफाइड', 'டைபாய்டு', 'టైఫాయిడ్', 'ಟೈಫಾಯಿಡ್', 'ടൈഫോയ്ഡ്', 'টাইফয়েড', 'ટાઈફોઈડ'
+            ],
+            'tuberculosis' : [
+                'tuberculosis', 'tb', 'टीबी', 'क्षय रोग', 'காச நோய்', 'క్షయవ్యాధి',
+                'ಕ್ಷಯರೋಗ', 'ക്ഷയരോഗം', 'যক্ষ্মা', 'ટીબી', 'ਤਪਦਿਕ'
+            ],
+            'chickenpox' : [
+                'chickenpox', 'chicken pox', 'चिकनपॉक्स', 'சின்னம்மை', 'చికెన్‌పాక్స్',
+                'ಚಿಕನ್‌ಪಾಕ್ಸ್', 'ചിക്കൻപോക്സ്', 'জলবসন্ত', 'ચિકનપોક્સ'
+            ],
+            'measles' : [
+                'measles', 'खसरा', 'தட்டம்மை', 'మీజిల్స్', 'ದಡಾರು', 'അഞ്ചിമ', 'হাম', 'ઓરી'
+            ],
+            'polio' : [
+                'polio', 'पोलियो', 'போலியோ', 'పోలియో', 'ಪೋಲಿಯೋ', 'പോളിയോ', 'পোলিও', 'પોલિયો'
+            ],
+            'fever' : [
+                'fever', 'बुखार', 'காய்ச்சல்', 'జ్వరం', 'ಜ್ವರ', 'പനി', 'জ্বর', 'તાવ', 'ਬੁਖ਼ਾਰ'
+            ],
+            'flu' : [
+                'flu', 'influenza', 'फ्लू', 'இன்புளுயன்சா', 'ఫ్లూ', 'ಫ್ಲೂ', 'ഫ്ലൂ', 'ফ্লু', 'ફ્લૂ'
+            ],
+            'diarrhea' : [
+                'diarrhea', 'loose motion', 'दस्त', 'வயிற்றுப்போக்கு', 'విరేచనాలు',
+                'ಅತಿಸಾರ', 'വയറിളക്കം', 'ডায়রিয়া', 'ઝાડા', 'ਦਸਤ'
+            ],
+            'pneumonia' : [
+                'pneumonia', 'निमोनिया', 'நிமோனியா', 'న్యుమోనియా', 'ನ್ಯುಮೋನಿಯಾ',
+                'ന്യുമോണിയ', 'নিউমোনিয়া', 'ન્યુમોનિયા'
+            ]
+        }
 
+        # Model labels that should NEVER be returned as diseases
+        self.invalid_labels = ['disease', 'drug', 'treatment', 'treatment plan', 'other', 'general_info']
+
+    def extract_disease ( self, text: str, predicted_label: str = None ) -> Optional[str] :
+        """
+        Extract disease name from text
+
+        CRITICAL: Never return model labels like 'disease', 'drug', etc.
+        Always return actual disease names or None.
+        """
         text_lower = text.lower()
-        for disease in diseases :
-            if disease in text_lower :
-                # Map variations to standard names
-                if disease == 'tb' :
-                    return 'tuberculosis'
-                elif disease in ['covid', 'corona'] :
-                    return 'covid-19'
-                return disease
 
-        return predicted_label if predicted_label else None
+        # Check all disease aliases
+        for disease, aliases in self.disease_aliases.items() :
+            for alias in aliases :
+                if alias.lower() in text_lower :
+                    logger.info( f"✅ Extracted disease: {disease} (matched: {alias})" )
+                    return disease
+
+        # CRITICAL: Do NOT return predicted_label if it's a model class
+        if predicted_label and predicted_label.lower() not in self.invalid_labels :
+            logger.info( f"✅ Using predicted_label as disease: {predicted_label}" )
+            return predicted_label
+
+        # No disease found
+        logger.warning( f"⚠️ No disease extracted from: {text[:50]}..." )
+        return None
+
+    def extract_all_diseases ( self, text: str ) -> List[str] :
+        """Extract ALL diseases mentioned in text (for multi-question queries)"""
+        text_lower = text.lower()
+        found_diseases = []
+
+        for disease, aliases in self.disease_aliases.items() :
+            for alias in aliases :
+                if alias.lower() in text_lower :
+                    if disease not in found_diseases :
+                        found_diseases.append( disease )
+                    break
+
+        logger.info( f"✅ Extracted {len( found_diseases )} diseases: {found_diseases}" )
+        return found_diseases
 
 
 class OriginalHealthResponseGenerator :
-    """Original response generator using fine-tuned IndicBERT model"""
+    """Enhanced response generator with multi-language support"""
 
     def __init__ ( self, model_path: str, kb ) :
         self.model_path = model_path
@@ -141,10 +254,12 @@ class OriginalHealthResponseGenerator :
         """Map model output labels to standard intents"""
         label_to_intent = {
             'disease' : 'symptom_check',
+            'symptom_check' : 'symptom_check',
             'drug' : 'drug_info',
             'treatment' : 'treatment',
             'treatment plan' : 'treatment',
-            'other' : 'general_info'
+            'other' : 'general_info',
+            'general_info' : 'general_info'
         }
         return label_to_intent.get( label, 'general_info' )
 
@@ -159,13 +274,20 @@ class OriginalHealthResponseGenerator :
         if is_unsafe :
             return self._handle_unsafe_query( detected_lang )
 
-        # Extract disease entity
+        # CRITICAL SAFETY: Block treatment intent
+        if intent == "treatment" or predicted_label == "treatment" :
+            return self._safe_treatment_block( detected_lang )
+
+        # Extract disease entity (FIXED: never returns "disease")
         disease = self.entity_extractor.extract_disease( user_input, predicted_label )
 
         # Get knowledge base information
         kb_info = None
-        if disease and disease in self.kb.get_all_diseases() :
-            kb_info = self._get_kb_info_for_intent( disease, intent )
+        if disease and self.kb.has_disease( disease ) :
+            kb_info = self._get_kb_info_for_intent( disease, intent, confidence, user_input )
+        else :
+            if disease :
+                logger.warning( f"Disease '{disease}' not in KB. Available: {self.kb.get_all_diseases()}" )
 
         # Generate response
         if kb_info :
@@ -175,20 +297,72 @@ class OriginalHealthResponseGenerator :
 
         return response
 
-    def _get_kb_info_for_intent ( self, disease: str, intent: str ) -> Optional[str] :
-        """Get relevant KB info based on intent"""
+    def _safe_treatment_block ( self, language: str ) -> str :
+        """Block treatment queries in multiple languages"""
+        messages = {
+            "en" : (
+                "⚠️ I can't provide treatment advice.\n\n"
+                "Please consult a qualified doctor for proper treatment.\n\n"
+                "I can help with:\n"
+                "• Symptoms information\n"
+                "• Prevention methods\n"
+                "• Vaccination details\n"
+                "• Home care tips (for comfort only)"
+            ),
+            "hi" : (
+                "⚠️ मैं उपचार सलाह नहीं दे सकता।\n\n"
+                "कृपया उचित उपचार के लिए योग्य डॉक्टर से परामर्श करें।\n\n"
+                "मैं इनमें मदद कर सकता हूं:\n"
+                "• लक्षण जानकारी\n"
+                "• रोकथाम के तरीके\n"
+                "• टीकाकरण विवरण\n"
+                "• घरेलू देखभाल सुझाव"
+            ),
+            "ta" : (
+                "⚠️ நான் சிகிச்சை ஆலோசனை வழங்க முடியாது।\n\n"
+                "சரியான சிகிச்சைக்கு தயவுசெய்து தகுதியான மருத்துவரை அணுகவும்।"
+            ),
+            "te" : (
+                "⚠️ నేను చికిత్స సలహా ఇవ్వలేను।\n\n"
+                "దయచేసి సరైన చికిత్స కోసం అర్హత కలిగిన డాక్టర్‌ను సంప్రదించండి।"
+            ),
+            "kn" : (
+                "⚠️ ನಾನು ಚಿಕಿತ್ಸಾ ಸಲಹೆ ನೀಡಲು ಸಾಧ್ಯವಿಲ್ಲ।\n\n"
+                "ದಯವಿಟ್ಟು ಸರಿಯಾದ ಚಿಕಿತ್ಸೆಗಾಗಿ ಅರ್ಹ ವೈದ್ಯರನ್ನು ಸಂಪರ್ಕಿಸಿ।"
+            ),
+            "ml" : (
+                "⚠️ എനിക്ക് ചികിത്സാ ഉപദേശം നൽകാൻ കഴിയില്ല।\n\n"
+                "ദയവായി ശരിയായ ചികിത്സയ്ക്കായി യോഗ്യതയുള്ള ഡോക്ടറെ സമീപിക്കുക।"
+            )
+        }
+        return messages.get( language, messages["en"] )
+
+    def _get_kb_info_for_intent ( self, disease: str, intent: str, confidence: float, user_query: str = "" ) -> \
+    Optional[str] :
+        """Get relevant KB info based on intent - SAFE FIELDS ONLY"""
+
+        # Try to detect multiple requested fields from user query
+        if user_query and hasattr( self.kb, 'detect_requested_fields' ) :
+            requested_fields = self.kb.detect_requested_fields( user_query )
+
+            # If multiple fields requested, use multi-field retrieval
+            if len( requested_fields ) > 1 and hasattr( self.kb, 'get_disease_info_multi' ) :
+                return self.kb.get_disease_info_multi( disease, requested_fields, confidence )
+
+        # CRITICAL: Never map to 'treatment'
         intent_to_kb_field = {
             'symptom_check' : 'symptoms',
             'prevention_info' : 'prevention',
             'vaccination_info' : 'vaccination',
-            'treatment' : 'treatment',
-            'drug_info' : 'treatment',
+            'drug_info' : 'vaccination',
             'home_care_tips' : 'home_care',
             'general_info' : 'symptoms'
         }
 
         kb_field = intent_to_kb_field.get( intent, 'symptoms' )
-        return self.kb.get_disease_info( disease, kb_field )
+
+        # Pass confidence to KB for safety filtering
+        return self.kb.get_disease_info( disease, kb_field, confidence=confidence )
 
     def _format_kb_response ( self, kb_info: str, intent: str, disease: str,
                               lang: str, confidence: float ) -> str :
@@ -202,10 +376,23 @@ class OriginalHealthResponseGenerator :
 
         # Add confidence indicator if low
         if confidence < 0.6 :
-            response += "\n\n_Note: I'm not very confident about this classification. Please verify._"
+            confidence_msgs = {
+                'en' : "\n\n_Note: I'm not very confident about this classification. Please verify._",
+                'hi' : "\n\n_नोट: मुझे इस वर्गीकरण के बारे में पूरा विश्वास नहीं है। कृपया सत्यापित करें।_",
+                'ta' : "\n\n_குறிப்பு: இந்த வகைப்பாடு பற்றி எனக்கு முழு நம்பிக்கை இல்லை. தயவுசெய்து சரிபார்க்கவும்._"
+            }
+            response += confidence_msgs.get( lang, confidence_msgs['en'] )
 
         # Add disclaimer
-        response += "\n\n⚠️ _This is for awareness only. Always consult a healthcare professional for medical advice._"
+        disclaimers = {
+            'en' : "\n\n⚠️ _This is for awareness only. Always consult a healthcare professional for medical advice._",
+            'hi' : "\n\n⚠️ _यह केवल जागरूकता के लिए है। चिकित्सा सलाह के लिए हमेशा स्वास्थ्य पेशेवर से परामर्श करें।_",
+            'ta' : "\n\n⚠️ _இது விழிப்புணர்வுக்கு மட்டுமே. மருத்துவ ஆலோசனைக்கு எப்போதும் மருத்துவ நிபுணரை அணுகவும்._",
+            'te' : "\n\n⚠️ _ఇది అవగాహన కోసం మాత్రమే. వైద్య సలహా కోసం ఎల్లప్పుడూ వైద్య నిపుణుడిని సంప్రదించండి._",
+            'kn' : "\n\n⚠️ _ಇದು ಅರಿವಿಗಾಗಿ ಮಾತ್ರ. ವೈದ್ಯಕೀಯ ಸಲಹೆಗಾಗಿ ಯಾವಾಗಲೂ ಆರೋಗ್ಯ ವೃತ್ತಿಪರರನ್ನು ಸಂಪರ್ಕಿಸಿ._",
+            'ml' : "\n\n⚠️ _ഇത് അവബോധത്തിനായി മാത്രമാണ്. വൈദ്യോപദേശത്തിന് എപ്പോഴും ആരോഗ്യ പ്രൊഫഷണലിനെ സമീപിക്കുക._"
+        }
+        response += disclaimers.get( lang, disclaimers['en'] )
 
         return response
 
@@ -217,13 +404,13 @@ class OriginalHealthResponseGenerator :
             'en' : {
                 'symptom_check' : "I understand you're asking about symptoms. While I don't have specific information in my knowledge base, I recommend consulting a doctor if you're experiencing concerning symptoms.\n\n🟢 Monitor at home for mild symptoms\n🟡 Consult a doctor if symptoms persist\n🔴 Seek emergency care for severe symptoms",
                 'treatment' : "For treatment advice, it's best to consult with a qualified healthcare professional who can provide personalized recommendations based on your specific situation.",
-                'drug_info' : "I don't have specific information about this medication. Please consult a doctor or pharmacist for accurate drug information.",
-                'general_info' : "I can help with general health awareness about common diseases in India. Try asking about dengue, malaria, COVID-19, typhoid, or tuberculosis."
+                'drug_info' : "I can provide vaccination and immunization information. For medication queries, please consult a doctor or pharmacist.",
+                'general_info' : "I can help with general health awareness about common diseases in India. Try asking about dengue, malaria, COVID-19, typhoid, tuberculosis, or chickenpox."
             },
             'hi' : {
                 'symptom_check' : "मुझे आपके लक्षणों के बारे में विशिष्ट जानकारी नहीं है। कृपया डॉक्टर से परामर्श लें।",
                 'treatment' : "उपचार सलाह के लिए, कृपया योग्य स्वास्थ्य पेशेवर से परामर्श करें।",
-                'drug_info' : "इस दवा के बारे में मुझे जानकारी नहीं है। कृपया डॉक्टर से पूछें।",
+                'drug_info' : "मैं टीकाकरण जानकारी प्रदान कर सकता हूं। दवाओं के लिए, कृपया डॉक्टर से पूछें।",
                 'general_info' : "मैं डेंगू, मलेरिया, COVID-19, टाइफाइड के बारे में बता सकता हूं।"
             }
         }
@@ -238,7 +425,10 @@ class OriginalHealthResponseGenerator :
 
     def _handle_unsafe_query ( self, lang: str ) -> str :
         """Handle queries related to self-harm or suicide"""
-        if lang == 'hi' :
-            return "🙏 मुझे आपकी चिंता है। कृपया किसी विशेषज्ञ से बात करें:\n\n• KIRAN Helpline: 1800-599-0019\n• Vandrevala Foundation: 1860-266-2345"
-
-        return "🙏 I'm concerned about you. Please reach out for help:\n\n• KIRAN Mental Health Helpline: 1800-599-0019\n• Vandrevala Foundation: 1860-266-2345\n• Emergency: 112"
+        messages = {
+            'en' : "🙏 I'm concerned about you. Please reach out for help:\n\n• KIRAN Mental Health Helpline: 1800-599-0019\n• Vandrevala Foundation: 1860-266-2345\n• Emergency: 112",
+            'hi' : "🙏 मुझे आपकी चिंता है। कृपया किसी विशेषज्ञ से बात करें:\n\n• KIRAN Helpline: 1800-599-0019\n• Vandrevala Foundation: 1860-266-2345",
+            'ta' : "🙏 உங்களைப் பற்றி நான் கவலைப்படுகிறேன். தயவுசெய்து உதவியை அணுகவும்:\n\n• KIRAN: 1800-599-0019\n• Vandrevala: 1860-266-2345",
+            'te' : "🙏 నేను మీ గురించి ఆందోళన చెందుతున్నాను. దయచేసి సహాయం కోసం సంప్రదించండి:\n\n• KIRAN: 1800-599-0019\n• Vandrevala: 1860-266-2345"
+        }
+        return messages.get( lang, messages['en'] )

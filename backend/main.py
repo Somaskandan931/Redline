@@ -23,7 +23,6 @@ import uvicorn
 from backend.knowledge_base import HealthKnowledgeBase
 from backend.response_generator import OriginalHealthResponseGenerator
 
-
 # Configure logging
 logging.basicConfig(
     level=logging.INFO,
@@ -270,62 +269,78 @@ NEVER:
 # ========================
 # Hybrid Decision Engine
 # ========================
-class HybridDecisionEngine:
+class HybridDecisionEngine :
     """Decides when to use IndicBERT vs Groq"""
 
     @staticmethod
-    def should_use_groq(
+    def should_use_groq (
             user_query: str,
             bert_confidence: float,
             intent: str,
             conversation_context: Optional[List] = None
-    ) -> Tuple[bool, str]:
-        if not GroqConfig.USE_GROQ:
+    ) -> Tuple[bool, str] :
+        if not GroqConfig.USE_GROQ :
             return False, "groq_disabled"
 
-        if GroqConfig.USE_GROQ_FOR_LOW_CONFIDENCE:
-            if bert_confidence < GroqConfig.CONFIDENCE_THRESHOLD:
+        # NEW: Detect multi-part queries (multiple questions)
+        multi_part_indicators = [
+            'and how', 'also tell', 'what about', 'plus',
+            'as well as', 'along with', 'moreover',
+            'और', 'तथा', 'भी'  # Hindi equivalents
+        ]
+
+        if any( indicator in user_query.lower() for indicator in multi_part_indicators ) :
+            return True, "multi_part_query"
+
+        # Check for multiple question marks
+        if user_query.count( '?' ) > 1 :
+            return True, "multiple_questions"
+
+        if GroqConfig.USE_GROQ_FOR_LOW_CONFIDENCE :
+            if bert_confidence < GroqConfig.CONFIDENCE_THRESHOLD :
                 return True, f"low_confidence_{bert_confidence:.2f}"
 
-        if GroqConfig.USE_GROQ_FOR_COMPLEX_QUERIES:
-            query_length = len(user_query)
-            question_marks = user_query.count('?')
-            if query_length > 100 or question_marks > 1:
+        if GroqConfig.USE_GROQ_FOR_COMPLEX_QUERIES :
+            query_length = len( user_query )
+            if query_length > 100 :
                 return True, "complex_query"
 
-        if GroqConfig.USE_GROQ_FOR_FOLLOWUPS:
-            if conversation_context and len(conversation_context) > 1:
+        if GroqConfig.USE_GROQ_FOR_FOLLOWUPS :
+            if conversation_context and len( conversation_context ) > 1 :
                 followup_words = ['also', 'what about', 'and', 'moreover', 'तो', 'फिर']
-                if any(word in user_query.lower() for word in followup_words):
+                if any( word in user_query.lower() for word in followup_words ) :
                     return True, "followup_question"
 
         ambiguous_intents = ['general_info', 'medical_query']
-        if intent in ambiguous_intents and bert_confidence < 0.75:
+        if intent in ambiguous_intents and bert_confidence < 0.75 :
             return True, "ambiguous_intent"
 
         return False, "high_confidence_local"
 
     @staticmethod
-    def explain_decision(use_groq: bool, reason: str, lang: str = 'en') -> Optional[str]:
-        if not use_groq:
+    def explain_decision ( use_groq: bool, reason: str, lang: str = 'en' ) -> Optional[str] :
+        if not use_groq :
             return None
         explanations = {
-            'en': {
-                'low_confidence': "🤔 Let me think more carefully about this...",
-                'complex_query': "🧠 This is a detailed question, analyzing thoroughly...",
-                'followup_question': "💭 Considering your follow-up...",
-                'ambiguous_intent': "🔍 Let me understand your question better..."
+            'en' : {
+                'low_confidence' : "🤔 Let me think more carefully about this...",
+                'complex_query' : "🧠 This is a detailed question, analyzing thoroughly...",
+                'multi_part_query' : "🔍 You asked multiple things, let me address all of them...",
+                'multiple_questions' : "📝 Processing your multiple questions...",
+                'followup_question' : "💭 Considering your follow-up...",
+                'ambiguous_intent' : "🔎 Let me understand your question better..."
             },
-            'hi': {
-                'low_confidence': "🤔 मुझे इस बारे में और सोचने दीजिए...",
-                'complex_query': "🧠 यह विस्तृत प्रश्न है, गहराई से विश्लेषण कर रहा हूं...",
-                'followup_question': "💭 आपके अगले सवाल पर विचार कर रहा हूं...",
-                'ambiguous_intent': "🔍 आपके सवाल को बेहतर समझने दें..."
+            'hi' : {
+                'low_confidence' : "🤔 मुझे इस बारे में और सोचने दीजिए...",
+                'complex_query' : "🧠 यह विस्तृत प्रश्न है, गहराई से विश्लेषण कर रहा हूं...",
+                'multi_part_query' : "🔍 आपने कई चीजें पूछीं, मैं सभी का उत्तर दूंगा...",
+                'followup_question' : "💭 आपके अगले सवाल पर विचार कर रहा हूं...",
+                'ambiguous_intent' : "🔎 आपके सवाल को बेहतर समझने दें..."
             }
         }
-        lang_explanations = explanations.get(lang, explanations['en'])
-        for key in lang_explanations:
-            if key in reason:
+        lang_explanations = explanations.get( lang, explanations['en'] )
+        for key in lang_explanations :
+            if key in reason :
                 return lang_explanations[key]
         return None
 
@@ -333,107 +348,145 @@ class HybridDecisionEngine:
 # ========================
 # Enhanced Response Generator (Hybrid)
 # ========================
-class HybridHealthResponseGenerator:
-    """Enhanced response generator using both IndicBERT and Groq"""
+class HybridHealthResponseGenerator :
+    """FIXED: Enhanced response generator with multi-question support"""
 
-    def __init__(self, kb, original_generator):
+    def __init__ ( self, kb, original_generator ) :
         self.kb = kb
         self.original_generator = original_generator
         self.groq_client = GroqClient()
         self.decision_engine = HybridDecisionEngine()
-        self.conversation_history = defaultdict(list)
-        logger.info("✅ Hybrid Response Generator initialized with Groq support")
+        self.conversation_history = defaultdict( list )
+        logger.info( "✅ Hybrid Response Generator initialized with Groq support" )
 
-    async def generate_response(
+    async def generate_response (
             self,
             intent: str,
             confidence: float,
             user_input: str,
             predicted_label: str = None,
             user_id: int = 0
-    ) -> str:
-        detected_lang = self.original_generator.lang_detector.detect(user_input)
+    ) -> str :
+        detected_lang = self.original_generator.lang_detector.detect( user_input )
 
-        is_unsafe, unsafe_type = self.original_generator.safety_checker.is_unsafe_query(user_input)
-        if is_unsafe:
-            return self.original_generator._handle_unsafe_query(detected_lang)
+        is_unsafe, unsafe_type = self.original_generator.safety_checker.is_unsafe_query( user_input )
+        if is_unsafe :
+            return self.original_generator._handle_unsafe_query( detected_lang )
 
-        disease = self.original_generator.entity_extractor.extract_disease(user_input, predicted_label)
-        conversation_context = self.conversation_history.get(user_id, [])
+        # FIXED: Extract ALL diseases for multi-question queries
+        all_diseases = self.original_generator.entity_extractor.extract_all_diseases( user_input )
+        primary_disease = all_diseases[0] if all_diseases else None
+
+        conversation_context = self.conversation_history.get( user_id, [] )
 
         use_groq, reason = self.decision_engine.should_use_groq(
             user_input, confidence, intent, conversation_context
         )
 
         logger.info(
-            f"Hybrid Decision: {'GROQ' if use_groq else 'LOCAL'} (reason: {reason}, confidence: {confidence:.3f})")
+            f"Hybrid Decision: {'GROQ' if use_groq else 'LOCAL'} "
+            f"(reason: {reason}, confidence: {confidence:.3f}, "
+            f"diseases: {all_diseases})"
+        )
 
-        if use_groq:
+        if use_groq :
             response = await self._generate_with_groq(
-                user_input, intent, disease, detected_lang, confidence, user_id, reason
+                user_input, intent, all_diseases, detected_lang, confidence, user_id, reason
             )
-        else:
+        else :
             response = self._generate_with_local(
-                intent, disease, confidence, user_input, detected_lang
+                intent, primary_disease, confidence, user_input, detected_lang
             )
 
-        self._update_conversation_history(user_id, user_input, response)
+        self._update_conversation_history( user_id, user_input, response )
         return response
 
-    async def _generate_with_groq(
+    async def _generate_with_groq (
             self,
             user_input: str,
             intent: str,
-            disease: Optional[str],
+            diseases: List[str],  # CHANGED: Now accepts list of diseases
             language: str,
             confidence: float,
             user_id: int,
             reason: str
-    ) -> str:
-        thinking_msg = self.decision_engine.explain_decision(True, reason, language)
+    ) -> str :
+        thinking_msg = self.decision_engine.explain_decision( True, reason, language )
 
-        kb_info = None
-        if disease:
-            intent_kb_map = {
-                'symptom_check': 'symptoms',
-                'prevention_info': 'prevention',
-                'vaccination_info': 'vaccination',
-                'treatment': 'treatment',
-                'home_care_tips': 'home_care'
-            }
-            kb_field = intent_kb_map.get(intent, 'symptoms')
-            kb_info = self.kb.get_disease_info(disease, kb_field)
+        # FIXED: Handle multiple diseases for multi-question queries
+        if not diseases :
+            logger.warning( "No diseases extracted - falling back to local response" )
+            return self._generate_with_local( intent, None, confidence, user_input, language )
 
-        async with self.groq_client as client:
+        # Map intent to KB field
+        intent_kb_map = {
+            'symptom_check' : 'symptoms',
+            'prevention_info' : 'prevention',
+            'vaccination_info' : 'vaccination',
+            'treatment' : 'treatment',
+            'home_care_tips' : 'home_care',
+            'drug_info' : 'vaccination',
+            'general_info' : 'symptoms'
+        }
+        kb_field = intent_kb_map.get( intent, 'symptoms' )
+
+        # NEW: Collect KB info for ALL mentioned diseases
+        kb_info_parts = []
+        for disease in diseases :
+            if self.kb.has_disease( disease ) :
+                info = self.kb.get_disease_info( disease, kb_field, confidence=confidence )
+
+                # If no info for this field, try symptoms as fallback
+                if not info and kb_field != 'symptoms' :
+                    logger.info( f"No KB info for {disease}/{kb_field}, trying symptoms" )
+                    info = self.kb.get_disease_info( disease, 'symptoms', confidence=confidence )
+
+                if info :
+                    kb_info_parts.append( f"**{disease.title()}**:\n{info}" )
+                else :
+                    logger.warning( f"No KB info available for {disease}" )
+            else :
+                logger.warning( f"Disease '{disease}' not in KB" )
+
+        if not kb_info_parts :
+            logger.warning( "No KB info for any disease - falling back to local response" )
+            return self._generate_with_local( intent, diseases[0], confidence, user_input, language )
+
+        # Combine all KB info
+        combined_kb_info = "\n\n---\n\n".join( kb_info_parts )
+
+        # Call Groq API
+        async with self.groq_client as client :
             result = await client.generate_health_response(
                 user_query=user_input,
                 intent=intent,
-                disease=disease,
-                kb_info=kb_info,
+                disease=", ".join( diseases ),  # Pass all diseases
+                kb_info=combined_kb_info,
                 language=language,
                 user_id=user_id
             )
 
-        if result["success"]:
+        if result["success"] :
             response = result["response"]
-            if confidence < GroqConfig.CONFIDENCE_THRESHOLD:
+            if confidence < GroqConfig.CONFIDENCE_THRESHOLD :
                 metadata = f"\n\n_✨ Enhanced AI response (Confidence: {confidence:.0%})_"
                 response += metadata
             logger.info(
-                f"✅ Groq response generated (tokens: {result.get('usage', {}).get('total_tokens', 'N/A')})")
+                f"✅ Groq response generated (tokens: {result.get( 'usage', {} ).get( 'total_tokens', 'N/A' )})"
+            )
             return response
-        else:
-            logger.warning(f"Groq failed ({result['error']}), falling back to local response")
-            return self._generate_with_local(intent, disease, confidence, user_input, language)
+        else :
+            logger.warning( f"Groq failed ({result['error']}), falling back to local response" )
+            return self._generate_with_local( intent, diseases[0], confidence, user_input, language )
 
-    def _generate_with_local(
+    def _generate_with_local (
             self,
             intent: str,
             disease: Optional[str],
             confidence: float,
             user_input: str,
             language: str
-    ) -> str:
+    ) -> str :
         return self.original_generator.generate_response(
             intent=intent,
             confidence=confidence,
@@ -441,15 +494,15 @@ class HybridHealthResponseGenerator:
             predicted_label=disease
         )
 
-    def _update_conversation_history(self, user_id: int, user_input: str, response: str):
+    def _update_conversation_history ( self, user_id: int, user_input: str, response: str ) :
         history = self.conversation_history[user_id]
-        history.append({
-            "user": user_input,
-            "bot": response,
-            "timestamp": datetime.now()
-        })
-        if len(history) > 5:
-            self.conversation_history[user_id] = history[-5:]
+        history.append( {
+            "user" : user_input,
+            "bot" : response,
+            "timestamp" : datetime.now()
+        } )
+        if len( history ) > 5 :
+            self.conversation_history[user_id] = history[-5 :]
 
 
 # ========================
