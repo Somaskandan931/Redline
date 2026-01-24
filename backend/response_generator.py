@@ -482,3 +482,91 @@ class OriginalHealthResponseGenerator :
             'te' : "🙏 నేను మీ గురించి ఆందోళన చెందుతున్నాను. దయచేసి సహాయం కోసం సంప్రదించండి:\n\n• KIRAN: 1800-599-0019\n• Vandrevala: 1860-266-2345"
         }
         return messages.get( lang, messages['en'] )
+
+
+# Add this to your backend/response_generator.py or create backend/entity_extraction.py
+
+class EnhancedEntityExtractor :
+    """Enhanced entity extraction with better disease recognition"""
+
+    # Comprehensive disease patterns
+    DISEASE_PATTERNS = {
+        # Existing diseases in KB
+        'tuberculosis' : ['tuberculosis', 'tb', 'टीबी', 'காசநோய்', 'క్షయవ్యాధి'],
+        'dengue' : ['dengue', 'डेंगू', 'டெங்கு', 'డెంగ్యూ'],
+        'malaria' : ['malaria', 'मलेरिया', 'மலேரியா', 'మలేరియా'],
+        'covid' : ['covid', 'covid-19', 'coronavirus', 'corona', 'कोविड', 'கோவிட்'],
+        'typhoid' : ['typhoid', 'टाइफाइड', 'டைபாய்டு', 'టైఫాయిడ్'],
+
+        # Common diseases (may not be in KB)
+        'lyme' : ['lyme', 'lyme disease'],
+        'diabetes' : ['diabetes', 'sugar', 'मधुमेह', 'நீரிழிவு'],
+        'cancer' : ['cancer', 'कैंसर', 'புற்றுநோய்'],
+        'asthma' : ['asthma', 'दमा', 'ஆஸ்துமா'],
+        'hepatitis' : ['hepatitis', 'हेपेटाइटिस', 'ஹெபடைடிஸ்'],
+        'pneumonia' : ['pneumonia', 'निमोनिया', 'நிமோனியா'],
+        'chickenpox' : ['chickenpox', 'varicella', 'चिकनपॉक्स'],
+        'measles' : ['measles', 'खसरा', 'தட்டம்மை'],
+        'polio' : ['polio', 'पोलियो', 'போலியோ'],
+        'flu' : ['flu', 'influenza', 'फ्लू', 'காய்ச்சல்'],
+        'cholera' : ['cholera', 'हैजा', 'காலரா'],
+        'zika' : ['zika', 'जीका'],
+        'ebola' : ['ebola', 'इबोला'],
+        'hiv' : ['hiv', 'aids', 'एचआईवी', 'எச்.ஐ.வி'],
+        'chikungunya' : ['chikungunya', 'चिकनगुनिया', 'சிக்குன்குனியா']
+    }
+
+    @staticmethod
+    def extract_all_diseases ( text: str ) -> List[str] :
+        """
+        Extract all disease mentions from text
+        Returns normalized disease names
+        """
+        text_lower = text.lower()
+        found_diseases = []
+
+        # Check each disease pattern
+        for disease_name, patterns in EnhancedEntityExtractor.DISEASE_PATTERNS.items() :
+            for pattern in patterns :
+                if pattern in text_lower :
+                    if disease_name not in found_diseases :
+                        found_diseases.append( disease_name )
+                        logger.info( f"✅ Found disease: {disease_name} (matched: '{pattern}')" )
+                    break
+
+        # If no specific disease found, check for general disease keywords
+        if not found_diseases :
+            general_patterns = [
+                r'\b(\w+)\s+disease\b',
+                r'\b(\w+)\s+रोग\b',
+                r'\b(\w+)\s+நோய்\b',
+                r'\b(\w+)\s+వ్యాధి\b'
+            ]
+
+            for pattern in general_patterns :
+                matches = re.findall( pattern, text_lower, re.IGNORECASE )
+                for match in matches :
+                    disease_candidate = match.strip()
+                    if len( disease_candidate ) > 2 :  # Avoid very short matches
+                        found_diseases.append( disease_candidate )
+                        logger.info( f"✅ Found disease candidate: {disease_candidate}" )
+
+        logger.info( f"✅ Extracted {len( found_diseases )} diseases: {found_diseases}" )
+        return found_diseases
+
+    @staticmethod
+    def extract_disease ( text: str, predicted_label: Optional[str] = None ) -> Optional[str] :
+        """Extract primary disease from text"""
+        diseases = EnhancedEntityExtractor.extract_all_diseases( text )
+
+        if diseases :
+            primary = diseases[0]
+            logger.info( f"✅ Extracted disease: {primary} (matched: {primary})" )
+            return primary
+
+        if predicted_label and predicted_label != 'disease' :
+            logger.info( f"✅ Using predicted label as disease: {predicted_label}" )
+            return predicted_label
+
+        logger.warning( f"⚠️ No disease extracted from: {text[:50]}..." )
+        return None

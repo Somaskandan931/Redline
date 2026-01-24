@@ -31,10 +31,13 @@ from backend.safety_handlers import (
     AmbiguousQueryHandler,
     UnknownDiseaseHandler
 )
+from backend.fallback_handler import (  # ← ADD THIS
+    FallbackQueryAnalyzer,
+    LLMFallbackGenerator
+)
 from backend.command_handler import CommandHandler
 from backend.alerts.outbreak_engine import SignalBasedOutbreakEngine
 from backend.alerts.alert_dispatcher import AlertDispatcher
-
 # Configure logging
 logging.basicConfig(
     level=logging.INFO,
@@ -68,15 +71,18 @@ class GroqConfig :
     GROQ_API_KEY = os.getenv( "GROQ_API_KEY" )
     GROQ_API_BASE = "https://api.groq.com/openai/v1"
     GROQ_MODEL = os.getenv( "GROQ_MODEL", "llama-3.3-70b-versatile" )
-    CONFIDENCE_THRESHOLD = float( os.getenv( "GROQ_CONFIDENCE_THRESHOLD", "0.65" ) )
+    CONFIDENCE_THRESHOLD = float( os.getenv( "GROQ_CONFIDENCE_THRESHOLD", "0.4" ) )
     MAX_TOKENS = int( os.getenv( "GROQ_MAX_TOKENS", "500" ) )
     TEMPERATURE = float( os.getenv( "GROQ_TEMPERATURE", "0.3" ) )
     TIMEOUT = int( os.getenv( "GROQ_TIMEOUT", "30" ) )
-    MAX_CALLS_PER_USER_PER_HOUR = int( os.getenv( "GROQ_MAX_CALLS_PER_HOUR", "10" ) )
-    USE_GROQ_FOR_COMPLEX_QUERIES = True
-    USE_GROQ_FOR_LOW_CONFIDENCE = True
-    USE_GROQ_FOR_FOLLOWUPS = True
-    MIN_QUERY_LENGTH_FOR_GROQ = 15
+    MAX_CALLS_PER_USER_PER_HOUR = int( os.getenv( "GROQ_MAX_CALLS_PER_USER_PER_HOUR", "10" ) )
+    USE_GROQ_FOR_COMPLEX_QUERIES = os.getenv( "USE_GROQ_FOR_COMPLEX_QUERIES", "true" ).lower() == "true"
+    USE_GROQ_FOR_LOW_CONFIDENCE = os.getenv( "USE_GROQ_FOR_LOW_CONFIDENCE", "true" ).lower() == "true"
+    USE_GROQ_FOR_FOLLOWUPS = os.getenv( "USE_GROQ_FOR_FOLLOWUPS", "true" ).lower() == "true"
+    MIN_QUERY_LENGTH_FOR_GROQ = int( os.getenv( "MIN_QUERY_LENGTH_FOR_GROQ", "15" ) )
+    FALLBACK_CONFIDENCE_THRESHOLD = float( os.getenv( "FALLBACK_CONFIDENCE_THRESHOLD", "0.3" ) )
+    ENABLE_COMPLEX_QUERY_FALLBACK = os.getenv( "ENABLE_COMPLEX_QUERY_FALLBACK", "true" ).lower() == "true"
+    ENABLE_UNKNOWN_DISEASE_FALLBACK = os.getenv( "ENABLE_UNKNOWN_DISEASE_FALLBACK", "true" ).lower() == "true"
 
     if not GROQ_API_KEY and USE_GROQ :
         logger.warning( "⚠️ GROQ_API_KEY not set. Groq features will be disabled." )
@@ -128,7 +134,8 @@ class GroqClient :
             disease: Optional[str],
             kb_info: Optional[str],
             language: str,
-            user_id: int = 0
+            user_id: int = 0,
+            fallback_context: Optional[Dict] = None
     ) -> Dict :
         allowed, remaining = self._check_rate_limit( user_id )
         if not allowed :
@@ -141,7 +148,23 @@ class GroqClient :
             }
 
         system_prompt = self._build_medical_system_prompt( language )
-        user_prompt = self._build_user_prompt( user_query, intent, disease, kb_info, language )
+
+        # Use enhanced prompt building with fallback context
+        if fallback_context and fallback_context.get( "is_fallback", False ) :
+            from backend.fallback_handler import LLMFallbackGenerator
+            query_context = fallback_context.get( "context", {} )
+            prompt_info = LLMFallbackGenerator.build_fallback_prompt(
+                user_query=user_query,
+                context=query_context,
+                kb_info=kb_info,
+                language=language
+            )
+            system_prompt = prompt_info["system"]
+            user_prompt = prompt_info["user"]
+        else :
+            user_prompt = self._build_user_prompt(
+                user_query, intent, disease, kb_info, language
+            )
 
         try :
             result = await self._call_groq_api( system_prompt, user_prompt )
@@ -282,8 +305,10 @@ NEVER:
 # ========================
 # Hybrid Decision Engine
 # ========================
+# Find this section in main.py (around line 250-330) and replace it:
+
 class HybridDecisionEngine :
-    """ENHANCED: Decides when to use IndicBERT vs Groq with multi-query detection"""
+    """ENHANCED: Decides when to use IndicBERT vs Groq with intelligent fallback"""
 
     @staticmethod
     def should_use_groq (
@@ -291,6 +316,7 @@ class HybridDecisionEngine :
             bert_confidence: float,
             intent: str,
             diseases: Optional[List[str]] = None,
+            kb_has_disease: bool = True,
             conversation_context: Optional[List] = None
     ) -> Tuple[bool, str] :
         """
@@ -299,52 +325,105 @@ class HybridDecisionEngine :
         if not GroqConfig.USE_GROQ :
             return False, "groq_disabled"
 
-        # Multi-Disease Query Detection
-        if diseases and len( diseases ) > 1 :
-            return True, f"multi_disease_query_{len( diseases )}_diseases"
+        # ========== CRITICAL FIX: No Disease Extracted ==========
+        # If NO disease was extracted but query seems health-related, use Groq
+        if not diseases or len( diseases ) == 0 :
+            if HybridDecisionEngine._is_health_related( user_query ) :
+                logger.info( f"🔄 No disease extracted from health query, using Groq" )
+                return True, "no_disease_extracted_health_query"
 
-        # Multi-Part Query Detection
-        multi_part_indicators = [
-            'and how', 'also tell', 'what about', 'plus',
-            'as well as', 'along with', 'moreover', 'furthermore',
-            'and', 'also', 'additionally',
-            'और', 'तथा', 'भी', 'साथ ही',
-            'மற்றும்', 'அத்துடன்',
-            'మరియు', 'కూడా',
-            'ಮತ್ತು', 'ಕೂಡ',
-            'കൂടാതെ', 'ഒപ്പം'
-        ]
+        # ========== CRITICAL: Knowledge Base Fallback ==========
+        # If disease is NOT in KB, use Groq LLM
+        if diseases and not kb_has_disease and GroqConfig.ENABLE_UNKNOWN_DISEASE_FALLBACK :
+            return True, f"disease_not_in_kb_{diseases}"
 
-        if any( indicator in user_query.lower() for indicator in multi_part_indicators ) :
-            if user_query.count( '?' ) > 1 or len( user_query.split() ) > 15 :
-                return True, "multi_part_query"
-
-        # Multiple Question Detection
-        question_count = user_query.count( '?' )
-        if question_count > 1 :
-            return True, f"multiple_questions_{question_count}"
-
-        # Low Confidence Detection
+        # ========== Confidence-Based Fallback ==========
         if GroqConfig.USE_GROQ_FOR_LOW_CONFIDENCE :
-            if bert_confidence < GroqConfig.CONFIDENCE_THRESHOLD :
+            if bert_confidence < GroqConfig.FALLBACK_CONFIDENCE_THRESHOLD :
+                return True, f"very_low_confidence_{bert_confidence:.2f}"
+            elif bert_confidence < GroqConfig.CONFIDENCE_THRESHOLD :
                 return True, f"low_confidence_{bert_confidence:.2f}"
 
-        # Complex Query Detection
-        if GroqConfig.USE_GROQ_FOR_COMPLEX_QUERIES :
+        # ========== Query Complexity Detection ==========
+        query_lower = user_query.lower()
+
+        if GroqConfig.ENABLE_COMPLEX_QUERY_FALLBACK :
+            # Multi-Disease Query
+            if diseases and len( diseases ) > 1 :
+                return True, f"multi_disease_query_{len( diseases )}_diseases"
+
+            # Multi-Part Query Detection
+            multi_part_indicators = [
+                'and how', 'also tell', 'what about', 'plus',
+                'as well as', 'along with', 'moreover', 'furthermore',
+                'and', 'also', 'additionally',
+                'और', 'तथा', 'भी', 'साथ ही',
+                'மற்றும்', 'அத்துடன்',
+                'మరియు', 'కూడా',
+                'ಮತ್ತು', 'ಕೂಡ',
+                'കൂടാതെ', 'ഒപ്പം'
+            ]
+
+            if any( indicator in query_lower for indicator in multi_part_indicators ) :
+                if user_query.count( '?' ) > 1 or len( user_query.split() ) > 15 :
+                    return True, "multi_part_query"
+
+            # Multiple Questions
+            question_count = user_query.count( '?' )
+            if question_count > 1 :
+                return True, f"multiple_questions_{question_count}"
+
+            # Complex/Long Queries
             query_length = len( user_query )
             word_count = len( user_query.split() )
 
             if query_length > 150 or word_count > 25 :
                 return True, f"complex_query_length_{word_count}_words"
 
+        # ========== Intent-Based Fallback ==========
+        # For certain intents, always use Groq for better explanations
+        groq_intents = ['general_info', 'home_care_tips', 'prevention_info']
+        if intent in groq_intents and len( user_query.split() ) > 10 :
+            return True, f"intent_based_{intent}"
+
+        # ========== Follow-up Questions ==========
+        if conversation_context and GroqConfig.USE_GROQ_FOR_FOLLOWUPS :
+            if len( conversation_context ) > 2 :
+                # Check if this is a follow-up question
+                if any( word in query_lower for word in ['what about', 'how about', 'and', 'also'] ) :
+                    return True, "follow_up_query"
+
         return False, f"high_confidence_local_{bert_confidence:.2f}"
 
+    @staticmethod
+    def _is_health_related ( text: str ) -> bool :
+        """Check if text is health-related even without disease mention"""
+        health_keywords = [
+            # English
+            'health', 'sick', 'ill', 'fever', 'pain', 'ache', 'doctor', 'hospital',
+            'medicine', 'treatment', 'symptom', 'prevent', 'vaccine', 'disease',
+            'infection', 'virus', 'bacteria', 'condition', 'diagnosis',
+            # Hindi
+            'स्वास्थ्य', 'बीमार', 'बुखार', 'दर्द', 'डॉक्टर', 'अस्पताल',
+            'दवा', 'इलाज', 'लक्षण', 'रोकथाम', 'टीका', 'रोग', 'संक्रमण',
+            # Tamil
+            'ஆரோக்கியம்', 'நோய்', 'காய்ச்சல்', 'வலி', 'மருத்துவர்', 'மருந்து',
+            'நோய்த்தொற்று', 'தடுப்பூசி',
+            # Telugu
+            'ఆరోగ్యం', 'జ్వరం', 'నొప్పి', 'డాక్టర్', 'మందు', 'వ్యాధి',
+            # Kannada
+            'ಆರೋಗ್ಯ', 'ಜ್ವರ', 'ನೋವು', 'ವೈದ್ಯರು', 'ಔಷಧ',
+            # Malayalam
+            'ആരോഗ്യം', 'പനി', 'വേദന', 'ഡോക്ടർ', 'മരുന്ന്'
+        ]
+        text_lower = text.lower()
+        return any( keyword in text_lower for keyword in health_keywords )
 
 # ========================
 # Enhanced Response Generator (Hybrid)
 # ========================
 class HybridHealthResponseGenerator :
-    """ENHANCED: Response generator with multi-disease and safety support"""
+    """ENHANCED: Response generator with intelligent KB + LLM fallback system"""
 
     def __init__ ( self, kb, original_generator ) :
         self.kb = kb
@@ -352,7 +431,8 @@ class HybridHealthResponseGenerator :
         self.groq_client = GroqClient()
         self.decision_engine = HybridDecisionEngine()
         self.conversation_history = defaultdict( list )
-        logger.info( "✅ Hybrid Response Generator initialized with Groq support" )
+        self.fallback_analyzer = FallbackQueryAnalyzer()
+        logger.info( "✅ Hybrid Response Generator initialized with enhanced fallback support" )
 
     async def generate_response (
             self,
@@ -360,44 +440,126 @@ class HybridHealthResponseGenerator :
             confidence: float,
             user_input: str,
             predicted_label: str = None,
-            user_id: int = 0
+            user_id: int = 0,
+            fallback_context: Optional[Dict] = None
     ) -> str :
-        """Generate response with multi-disease support and LLM fallback"""
+        """
+        Generate response with intelligent KB + LLM fallback
+
+        Args:
+            intent: Detected intent from model
+            confidence: Model confidence score (0.0-1.0)
+            user_input: User's query
+            predicted_label: Label from model prediction
+            user_id: Unique user ID for conversation history
+            fallback_context: Optional context for LLM fallback
+
+        Returns:
+            Generated response string
+        """
         detected_lang = self.original_generator.lang_detector.detect( user_input )
 
-        # Safety check
+        # ========== SAFETY CHECK ==========
         is_unsafe, unsafe_type = self.original_generator.safety_checker.is_unsafe_query( user_input )
         if is_unsafe :
+            logger.warning( f"🚨 Safety alert for user {user_id}: {unsafe_type}" )
             return self.original_generator._handle_unsafe_query( detected_lang )
 
-        # Extract ALL diseases
+        # ========== DISEASE EXTRACTION ==========
         all_diseases = self.original_generator.entity_extractor.extract_all_diseases( user_input )
         primary_disease = all_diseases[0] if all_diseases else None
 
+        # ========== KNOWLEDGE BASE CHECK ==========
+        kb_has_disease = False
+        kb_disease_info = {}
+
+        if all_diseases :
+            for disease in all_diseases :
+                if self.kb.has_disease( disease ) :
+                    kb_has_disease = True
+                    # Get available fields for this disease
+                    available_fields = self.kb.get_available_fields( disease )
+                    kb_disease_info[disease] = {
+                        'in_kb' : True,
+                        'available_fields' : available_fields,
+                        'has_vaccination_info' : 'vaccination' in available_fields
+                    }
+                else :
+                    kb_disease_info[disease] = {'in_kb' : False}
+
+        # ========== ADVANCED FALLBACK ANALYSIS ==========
+        should_fallback = False
+        fallback_reason = ""
+        fallback_analysis = {}
+
+        if self.fallback_analyzer :
+            fallback_analysis = self.fallback_analyzer.should_fallback_to_llm(
+                user_query=user_input,
+                extracted_diseases=all_diseases,
+                kb_has_disease=kb_has_disease,
+                model_confidence=confidence,
+                intent=intent
+            )
+            should_fallback = fallback_analysis.get( "should_fallback", False )
+            fallback_reason = fallback_analysis.get( "reason", "" )
+
         conversation_context = self.conversation_history.get( user_id, [] )
 
-        # Decision with disease list
-        use_groq, reason = self.decision_engine.should_use_groq(
-            user_input, confidence, intent, all_diseases, conversation_context
+        # ========== DECISION ENGINE ==========
+        use_groq, decision_reason = self.decision_engine.should_use_groq(
+            user_query=user_input,
+            bert_confidence=confidence,
+            intent=intent,
+            diseases=all_diseases,
+            kb_has_disease=kb_has_disease,
+            conversation_context=conversation_context
         )
+
+        # Override with fallback analysis if needed
+        if should_fallback and not use_groq and GroqConfig.USE_GROQ :
+            use_groq = True
+            decision_reason = f"fallback_override: {fallback_reason}"
 
         logger.info(
-            f"Hybrid Decision: {'GROQ' if use_groq else 'LOCAL'} "
-            f"(reason: {reason}, confidence: {confidence:.3f}, "
-            f"diseases: {all_diseases})"
+            f"🤖 Hybrid Decision: {'🔄 GROQ' if use_groq else '💾 LOCAL'} "
+            f"(reason: {decision_reason})\n"
+            f"   Confidence: {confidence:.3f}, Diseases: {all_diseases}\n"
+            f"   KB Available: {kb_has_disease}, Intent: {intent}"
         )
 
-        # Route to appropriate generator
+        # ========== ROUTE TO APPROPRIATE GENERATOR ==========
         if use_groq :
+            # Prepare fallback context if needed
+            if should_fallback :
+                query_context = self.fallback_analyzer.extract_query_context( user_input, all_diseases )
+                fallback_context = {
+                    "is_fallback" : True,
+                    "analysis" : fallback_analysis,
+                    "context" : query_context
+                }
+
             response = await self._generate_with_groq(
-                user_input, intent, all_diseases, detected_lang, confidence, user_id, reason
+                user_input=user_input,
+                intent=intent,
+                diseases=all_diseases,
+                language=detected_lang,
+                confidence=confidence,
+                user_id=user_id,
+                reason=decision_reason,
+                kb_disease_info=kb_disease_info,
+                fallback_context=fallback_context
             )
         else :
             response = self._generate_with_local(
-                intent, primary_disease, confidence, user_input, detected_lang
+                intent=intent,
+                disease=primary_disease,
+                confidence=confidence,
+                user_input=user_input,
+                language=detected_lang,
+                kb_has_disease=kb_has_disease
             )
 
-        # Update conversation history
+        # ========== UPDATE CONVERSATION HISTORY ==========
         self._update_conversation_history( user_id, user_input, response )
 
         return response
@@ -410,14 +572,88 @@ class HybridHealthResponseGenerator :
             language: str,
             confidence: float,
             user_id: int,
-            reason: str
+            reason: str,
+            kb_disease_info: Dict,
+            fallback_context: Optional[Dict] = None
     ) -> str :
-        """Generate response using Groq LLM with multi-disease support"""
-        if not diseases :
-            logger.warning( "⚠️ No diseases extracted - attempting LLM without KB context" )
-            return await self._groq_fallback_no_disease(
-                user_input, intent, language, confidence, user_id
+        """Generate response using Groq LLM with enhanced KB integration"""
+
+        logger.info( f"🔄 Using Groq LLM (reason: {reason})" )
+
+        # ========== PREPARE KB CONTEXT ==========
+        kb_context = self._prepare_kb_context(
+            diseases=diseases,
+            intent=intent,
+            confidence=confidence,
+            kb_disease_info=kb_disease_info
+        )
+
+        kb_has_content = bool( kb_context.get( "kb_info", "" ).strip() )
+        missing_diseases = kb_context.get( "missing_diseases", [] )
+
+        # ========== CALL GROQ API ==========
+        try :
+            async with self.groq_client as client :
+                result = await client.generate_health_response(
+                    user_query=user_input,
+                    intent=intent,
+                    disease=", ".join( diseases ) if diseases else None,
+                    kb_info=kb_context.get( "kb_info", "" ) or "No specific knowledge base information available.",
+                    language=language,
+                    user_id=user_id,
+                    fallback_context=fallback_context
+                )
+
+            if result["success"] :
+                response = result["response"]
+                response = self._apply_safety_filter( response, language )
+
+                # ========== ADD METADATA & DISCLAIMERS ==========
+                response = self._enhance_response_with_metadata(
+                    response=response,
+                    reason=reason,
+                    confidence=confidence,
+                    kb_has_content=kb_has_content,
+                    missing_diseases=missing_diseases,
+                    language=language
+                )
+
+                return response
+            else :
+                logger.warning( f"⚠️ Groq API failed: {result.get( 'error', 'Unknown error' )}" )
+                return await self._handle_groq_failure(
+                    user_input=user_input,
+                    intent=intent,
+                    diseases=diseases,
+                    language=language,
+                    confidence=confidence,
+                    groq_error=result.get( 'error' ),
+                    kb_disease_info=kb_disease_info
+                )
+
+        except Exception as e :
+            logger.error( f"❌ Groq API exception: {str( e )}" )
+            return await self._handle_groq_failure(
+                user_input=user_input,
+                intent=intent,
+                diseases=diseases,
+                language=language,
+                confidence=confidence,
+                groq_error=str( e ),
+                kb_disease_info=kb_disease_info
             )
+
+    def _prepare_kb_context (
+            self,
+            diseases: List[str],
+            intent: str,
+            confidence: float,
+            kb_disease_info: Dict
+    ) -> Dict :
+        """Prepare knowledge base context for LLM prompt"""
+
+        if not diseases :
+            return {"kb_info" : "", "missing_diseases" : []}
 
         # Map intent to KB field
         intent_kb_map = {
@@ -431,86 +667,161 @@ class HybridHealthResponseGenerator :
         }
         kb_field = intent_kb_map.get( intent, 'symptoms' )
 
-        # Collect KB info for ALL diseases
         kb_info_parts = []
         missing_diseases = []
+        available_diseases = []
 
         for disease in diseases :
-            if self.kb.has_disease( disease ) :
+            disease_info = kb_disease_info.get( disease, {} )
+
+            if disease_info.get( 'in_kb', False ) :
+                # Get information from KB
                 info = self.kb.get_disease_info( disease, kb_field, confidence=confidence )
 
+                # Fallback to symptoms if requested field not available
                 if not info and kb_field != 'symptoms' :
                     info = self.kb.get_disease_info( disease, 'symptoms', confidence=confidence )
 
                 if info :
-                    kb_info_parts.append( f"**{disease.title()}**:\n{info}" )
+                    # Format KB info
+                    formatted_info = f"**{disease.title()}**\n{info}\n"
+                    kb_info_parts.append( formatted_info )
+                    available_diseases.append( disease )
                 else :
-                    missing_diseases.append( disease )
+                    missing_diseases.append( f"{disease} (field: {kb_field})" )
             else :
-                missing_diseases.append( disease )
+                missing_diseases.append( f"{disease} (not in KB)" )
 
-        if not kb_info_parts :
-            return await self._groq_fallback_no_disease(
-                user_input, intent, language, confidence, user_id
-            )
+        # Combine KB info
+        kb_info = ""
+        if kb_info_parts :
+            kb_info = "\n---\n".join( kb_info_parts )
 
-        combined_kb_info = "\n\n---\n\n".join( kb_info_parts )
+        # Add summary
+        if available_diseases and missing_diseases :
+            kb_info += f"\n\n📝 **Note**: Information available for {len( available_diseases )} of {len( diseases )} diseases."
 
-        if missing_diseases :
-            combined_kb_info += f"\n\n**Note**: Limited information available for: {', '.join( missing_diseases )}"
+        return {
+            "kb_info" : kb_info,
+            "missing_diseases" : missing_diseases,
+            "available_diseases" : available_diseases
+        }
 
-        # Call Groq API
-        async with self.groq_client as client :
-            result = await client.generate_health_response(
-                user_query=user_input,
-                intent=intent,
-                disease=", ".join( diseases ),
-                kb_info=combined_kb_info,
-                language=language,
-                user_id=user_id
-            )
+    def _enhance_response_with_metadata (
+            self,
+            response: str,
+            reason: str,
+            confidence: float,
+            kb_has_content: bool,
+            missing_diseases: List[str],
+            language: str
+    ) -> str :
+        """Add metadata and disclaimers to LLM response"""
 
-        if result["success"] :
-            response = result["response"]
-            response = self._apply_safety_filter( response, language )
+        # Add source indicator
+        metadata_lines = []
 
-            if confidence < GroqConfig.CONFIDENCE_THRESHOLD :
-                metadata = f"\n\n_✨ Enhanced AI response (Confidence: {confidence:.0%})_"
-                response += metadata
+        if "disease_not_in_kb" in reason or not kb_has_content :
+            source_indicators = {
+                'en' : "\n\n_✨ AI-generated response (information not in local knowledge base)_",
+                'hi' : "\n\n_✨ AI-जनित प्रतिक्रिया (स्थानीय ज्ञान आधार में जानकारी उपलब्ध नहीं)_",
+                'ta' : "\n\n_✨ AI உருவாக்கிய பதில் (உள்ளூர் அறிவுத் தளத்தில் தகவல் இல்லை)_"
+            }
+            metadata_lines.append( source_indicators.get( language, source_indicators['en'] ) )
 
-            return response
-        else :
-            logger.warning( f"⚠️ Groq failed ({result['error']}), falling back to local" )
-            return self._generate_with_local(
-                intent, diseases[0], confidence, user_input, language
-            )
+        elif "low_confidence" in reason or "very_low_confidence" in reason :
+            confidence_indicators = {
+                'en' : f"\n\n_✨ AI-enhanced response (Model confidence: {confidence:.0%})_",
+                'hi' : f"\n\n_✨ AI-संवर्धित प्रतिक्रिया (मॉडल आत्मविश्वास: {confidence:.0%})_"
+            }
+            metadata_lines.append( confidence_indicators.get( language, confidence_indicators['en'] ) )
 
-    async def _groq_fallback_no_disease (
+        elif "complex" in reason or "multi" in reason :
+            complexity_indicators = {
+                'en' : "\n\n_✨ AI-generated comprehensive response_",
+                'hi' : "\n\n_✨ AI-जनित व्यापक प्रतिक्रिया_"
+            }
+            metadata_lines.append( complexity_indicators.get( language, complexity_indicators['en'] ) )
+
+        # Add missing disease note if applicable
+        if missing_diseases and len( missing_diseases ) > 0 :
+            missing_note = {
+                'en' : f"\n\n_ℹ️ Limited information for: {', '.join( missing_diseases )}_",
+                'hi' : f"\n\n_ℹ️ सीमित जानकारी: {', '.join( missing_diseases )}_"
+            }
+            metadata_lines.append( missing_note.get( language, missing_note['en'] ) )
+
+        # Add safety disclaimer
+        safety_disclaimers = {
+            'en' : "\n\n⚠️ _This is for awareness only. Consult healthcare professionals for medical advice._",
+            'hi' : "\n\n⚠️ _यह केवल जागरूकता के लिए है। चिकित्सा सलाह के लिए स्वास्थ्य पेशेवरों से परामर्श करें।_",
+            'ta' : "\n\n⚠️ _இது விழிப்புணர்வுக்கு மட்டுமே. மருத்துவ ஆலோசனைக்கு மருத்துவ நிபுணர்களை அணுகவும்._"
+        }
+        metadata_lines.append( safety_disclaimers.get( language, safety_disclaimers['en'] ) )
+
+        # Combine response with metadata
+        enhanced_response = response
+        for metadata in metadata_lines :
+            enhanced_response += metadata
+
+        return enhanced_response
+
+    async def _handle_groq_failure (
             self,
             user_input: str,
             intent: str,
+            diseases: List[str],
             language: str,
             confidence: float,
-            user_id: int
+            groq_error: str,
+            kb_disease_info: Dict
     ) -> str :
-        """Use Groq LLM without KB context"""
-        async with self.groq_client as client :
-            result = await client.generate_health_response(
-                user_query=user_input,
-                intent=intent,
-                disease=None,
-                kb_info="No specific disease knowledge base available. Provide general health guidance.",
-                language=language,
-                user_id=user_id
-            )
+        """Handle Groq API failure with graceful fallback"""
 
-        if result["success"] :
-            response = result["response"]
-            response = self._apply_safety_filter( response, language )
-            response += "\n\n_⚠️ This is general guidance. Please consult a healthcare professional._"
-            return response
-        else :
-            return self._generate_with_local( intent, None, confidence, user_input, language )
+        logger.warning( f"🔄 Groq API failed, falling back: {groq_error}" )
+
+        # Try to use local KB if available
+        if diseases :
+            for disease in diseases :
+                if kb_disease_info.get( disease, {} ).get( 'in_kb', False ) :
+                    logger.info( f"✅ Falling back to local KB for {disease}" )
+                    return self._generate_with_local(
+                        intent=intent,
+                        disease=disease,
+                        confidence=confidence,
+                        user_input=user_input,
+                        language=language,
+                        kb_has_disease=True
+                    )
+
+        # Ultimate fallback
+        fallback_responses = {
+            'en' : (
+                "I apologize, but I'm experiencing technical difficulties.\n\n"
+                "**What you can do:**\n"
+                "• Try rephrasing your question\n"
+                "• Ask about specific diseases like dengue, malaria, or COVID-19\n"
+                "• Consult a healthcare professional for accurate information\n\n"
+                "_Technical issue: AI service temporarily unavailable_"
+            ),
+            'hi' : (
+                "मैं क्षमा चाहता हूं, लेकिन मुझे तकनीकी कठिनाइयों का सामना करना पड़ रहा है।\n\n"
+                "**आप क्या कर सकते हैं:**\n"
+                "• अपना प्रश्न दोबारा लिखने का प्रयास करें\n"
+                "• डेंगू, मलेरिया या कोविड-19 जैसी विशिष्ट बीमारियों के बारे में पूछें\n"
+                "• सटीक जानकारी के लिए स्वास्थ्य पेशेवर से परामर्श करें\n\n"
+                "_तकनीकी समस्या: AI सेवा अस्थायी रूप से अनुपलब्ध_"
+            ),
+            'ta' : (
+                "மன்னிக்கவும், ஆனால் நான் தொழில்நுட்ப சிரமங்களை சந்திக்கிறேன்.\n\n"
+                "**நீங்கள் என்ன செய்யலாம்:**\n"
+                "• உங்கள் கேள்வியை மீண்டும் எழுத முயற்சிக்கவும்\n"
+                "• டெங்கு, மலேரியா அல்லது கோவிட்-19 போன்ற குறிப்பிட்ட நோய்களைப் பற்றிக் கேளுங்கள்\n"
+                "• துல்லியமான தகவலுக்கு மருத்துவ நிபுணரை அணுகவும்"
+            )
+        }
+
+        return fallback_responses.get( language, fallback_responses['en'] )
 
     def _generate_with_local (
             self,
@@ -518,50 +829,139 @@ class HybridHealthResponseGenerator :
             disease: Optional[str],
             confidence: float,
             user_input: str,
-            language: str
+            language: str,
+            kb_has_disease: bool = True
     ) -> str :
-        """Use local IndicBERT response generator"""
-        return self.original_generator.generate_response(
-            intent=intent,
-            confidence=confidence,
-            user_input=user_input,
-            predicted_label=disease
-        )
+        """Use local IndicBERT response generator with enhanced fallback"""
+
+        try :
+            # Use original generator
+            response = self.original_generator.generate_response(
+                intent=intent,
+                confidence=confidence,
+                user_input=user_input,
+                predicted_label=disease
+            )
+
+            # Add local source indicator for low confidence responses
+            if confidence < 0.5 :
+                source_indicators = {
+                    'en' : f"\n\n_📋 Based on local knowledge base (Confidence: {confidence:.0%})_",
+                    'hi' : f"\n\n_📋 स्थानीय ज्ञान आधार पर आधारित (आत्मविश्वास: {confidence:.0%})_"
+                }
+                response += source_indicators.get( language, source_indicators['en'] )
+
+            return response
+
+        except Exception as e :
+            logger.error( f"❌ Local generator failed: {str( e )}" )
+
+            # Provide a basic helpful response
+            basic_responses = {
+                'en' : (
+                    "I can help with health information about common diseases in India.\n\n"
+                    "Try asking about:\n"
+                    "• Dengue symptoms and prevention\n"
+                    "• Malaria prevention methods\n"
+                    "• COVID-19 vaccination\n"
+                    "• Typhoid treatment\n\n"
+                    "Type /help for more examples."
+                ),
+                'hi' : (
+                    "मैं भारत में आम बीमारियों के बारे में स्वास्थ्य जानकारी में मदद कर सकता हूं।\n\n"
+                    "इनके बारे में पूछें:\n"
+                    "• डेंगू के लक्षण और रोकथाम\n"
+                    "• मलेरिया रोकथाम के तरीके\n"
+                    "• कोविड-19 टीकाकरण\n"
+                    "• टाइफाइड उपचार\n\n"
+                    "अधिक उदाहरणों के लिए /help टाइप करें।"
+                )
+            }
+
+            return basic_responses.get( language, basic_responses['en'] )
 
     def _apply_safety_filter ( self, response: str, language: str ) -> str :
         """Apply safety filters to LLM-generated responses"""
         import re
 
+        # Remove specific dosages
         dosage_patterns = [
-            r'\d+\s*mg',
-            r'\d+\s*ml',
-            r'\d+\s*tablets?',
-            r'\d+\s*capsules?',
-            r'\d+\s*doses?'
+            r'\b\d+\s*mg\b',
+            r'\b\d+\s*ml\b',
+            r'\b\d+\s*tablets?\b',
+            r'\b\d+\s*capsules?\b',
+            r'\b\d+\s*doses?\b',
+            r'\btake\s+\d+\b',
+            r'\b\d+\s*times\s+(?:a|per)\s+day\b'
         ]
 
         for pattern in dosage_patterns :
             response = re.sub( pattern, '[consult doctor for dosage]', response, flags=re.IGNORECASE )
 
+        # Remove prescription drug names (common ones)
+        prescription_drugs = [
+            'azithromycin', 'ciprofloxacin', 'doxycycline', 'ivermectin',
+            'remdesivir', 'molnupiravir', 'dexamethasone', 'prednisone'
+        ]
+
+        for drug in prescription_drugs :
+            response = re.sub( rf'\b{drug}\b', '[prescription medication]', response, flags=re.IGNORECASE )
+
+        # Ensure disclaimer is present
+        disclaimer_keywords = ['consult', 'doctor', 'professional', 'healthcare']
+        has_disclaimer = any( keyword in response.lower() for keyword in disclaimer_keywords )
+
+        if not has_disclaimer :
+            disclaimers = {
+                'en' : "\n\n⚠️ _Always consult a healthcare professional for medical advice._",
+                'hi' : "\n\n⚠️ _चिकित्सा सलाह के लिए हमेशा स्वास्थ्य पेशेवर से परामर्श करें।_"
+            }
+            response += disclaimers.get( language, disclaimers['en'] )
+
         return response
 
     def _update_conversation_history ( self, user_id: int, user_input: str, response: str ) :
         """Update conversation history for context"""
+        if user_id not in self.conversation_history :
+            self.conversation_history[user_id] = []
+
         history = self.conversation_history[user_id]
         history.append( {
             "user" : user_input,
             "bot" : response,
-            "timestamp" : datetime.now()
+            "timestamp" : datetime.now(),
+            "source" : "groq" if "AI-generated" in response or "AI-जनित" in response else "local"
         } )
 
+        # Keep only last 5 conversations
         if len( history ) > 5 :
             self.conversation_history[user_id] = history[-5 :]
+
+        logger.debug( f"📝 Updated conversation history for user {user_id} (total: {len( history )})" )
 
     def clear_history ( self, user_id: int ) :
         """Clear conversation history for a user"""
         if user_id in self.conversation_history :
             del self.conversation_history[user_id]
             logger.info( f"✅ Cleared conversation history for user {user_id}" )
+
+    def get_conversation_summary ( self, user_id: int ) -> Dict :
+        """Get summary of conversation history"""
+        if user_id not in self.conversation_history :
+            return {"count" : 0, "sources" : {}, "last_interaction" : None}
+
+        history = self.conversation_history[user_id]
+        sources = {}
+
+        for entry in history :
+            source = entry.get( "source", "unknown" )
+            sources[source] = sources.get( source, 0 ) + 1
+
+        return {
+            "count" : len( history ),
+            "sources" : sources,
+            "last_interaction" : history[-1]["timestamp"] if history else None
+        }
 
 
 # ========================
@@ -591,13 +991,23 @@ async def lifespan ( app: FastAPI ) :
     logger.info( "🚀 Starting Redline Health Bot API..." )
 
     try :
-        # Load Knowledge Base
+        # Load Knowledge Base from both JSON and CSV
         kb_path = os.getenv( "KB_PATH" )
         if not kb_path :
             raise RuntimeError( "KB_PATH not set in environment" )
 
-        kb = HealthKnowledgeBase( kb_path )
+        # Get CSV path from environment or use default
+        csv_path = os.getenv( "CSV_PATH" )
+
+        kb = HealthKnowledgeBase(
+            kb_path=kb_path,
+            csv_path=csv_path
+        )
         logger.info( f"✅ Knowledge Base loaded from {kb_path}" )
+        if csv_path :
+            logger.info( f"✅ CSV vaccination data loaded from {csv_path}" )
+        else :
+            logger.info( "✅ Using default CSV vaccination data" )
 
         # Load Local IndicBERT Model
         model_path = os.getenv( "MODEL_PATH" )
@@ -799,6 +1209,7 @@ async def root () :
         "service" : "Redline Health Bot",
         "groq_enabled" : GroqConfig.USE_GROQ,
         "alerts_enabled" : outbreak_engine is not None,
+        "knowledge_base_diseases" : len( kb.get_all_diseases() ) if kb else 0,
         "version" : "1.0.0"
     }
 
@@ -810,7 +1221,26 @@ async def health_check () :
         "status" : "healthy",
         "groq_available" : GroqConfig.USE_GROQ and GroqConfig.GROQ_API_KEY is not None,
         "alert_system" : outbreak_engine is not None,
+        "knowledge_base" : {
+            "diseases_loaded" : len( kb.get_all_diseases() ) if kb else 0,
+            "has_csv_data" : hasattr( kb, 'csv_vaccines' ) and bool( kb.csv_vaccines ) if kb else False
+        },
         "timestamp" : datetime.now().isoformat()
+    }
+
+
+# ✅ NEW: Knowledge Base Info Endpoint
+@app.get( "/kb/info" )
+async def kb_info () :
+    """Get knowledge base information"""
+    if not kb :
+        raise HTTPException( status_code=503, detail="Knowledge base not initialized" )
+
+    return {
+        "diseases" : kb.get_all_diseases(),
+        "total_diseases" : len( kb.get_all_diseases() ),
+        "csv_vaccines_loaded" : len( kb.csv_vaccines ) if hasattr( kb, 'csv_vaccines' ) else 0,
+        "json_diseases_loaded" : len( kb.json_data ) if hasattr( kb, 'json_data' ) else 0
     }
 
 
