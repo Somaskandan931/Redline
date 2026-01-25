@@ -127,72 +127,336 @@ class GroqClient :
     def _record_call ( self, user_id: int ) :
         self.user_call_tracker[user_id].append( datetime.now() )
 
-    async def generate_health_response (
+    def _build_home_remedy_system_prompt ( self, language: str ) -> str :
+        """Build specialized system prompt for home remedies with strict language enforcement"""
+
+        # Language-specific instructions with native examples
+        lang_config = {
+            'en' : {
+                'name' : 'English',
+                'strict_instruction' : 'You MUST respond ENTIRELY in English. Every single word, heading, ingredient, and step must be in English only.',
+                'example_structure' : """
+Example structure:
+🏠 **Home Remedies for [Disease Name]**
+
+⚠️ **Important Disclaimer:**
+These remedies are supportive only, not a replacement for medical care.
+
+**Remedies:**
+
+**1. Tulsi-Ginger-Honey Tea**
+📝 **Ingredients:**
+- 5-7 tulsi leaves
+- 1-inch ginger piece
+- 1 teaspoon honey
+- 1 cup water
+"""
+            },
+            'hi' : {
+                'name' : 'Hindi',
+                'strict_instruction' : 'आपको पूरी तरह से हिंदी में जवाब देना है। हर शब्द, हर हेडिंग, हर सामग्री, हर स्टेप - सब कुछ केवल हिंदी में होना चाहिए। कोई भी अंग्रेजी शब्द नहीं होना चाहिए।',
+                'example_structure' : """
+उदाहरण संरचना:
+🏠 **[रोग का नाम] के लिए घरेलू उपचार**
+
+⚠️ **महत्वपूर्ण सूचना:**
+ये उपाय केवल सहायक हैं, चिकित्सा देखभाल का विकल्प नहीं।
+
+**उपाय:**
+
+**१. तुलसी-अदरक-शहद की चाय**
+📝 **सामग्री:**
+- ५-७ तुलसी के पत्ते
+- १ इंच अदरक का टुकड़ा
+- १ चम्मच शहद
+- १ कप पानी
+"""
+            },
+            'ta' : {
+                'name' : 'Tamil',
+                'strict_instruction' : 'நீங்கள் முற்றிலும் தமிழில் மட்டுமே பதிலளிக்க வேண்டும். ஒவ்வொரு வார்த்தை, தலைப்பு, பொருள், படி - அனைத்தும் தமிழில் மட்டுமே இருக்க வேண்டும். எந்த ஆங்கில வார்த்தையும் இருக்கக்கூடாது.',
+                'example_structure' : """
+எடுத்துக்காட்டு அமைப்பு:
+🏠 **[நோயின் பெயர்] க்கான வீட்டு வைத்தியங்கள்**
+
+⚠️ **முக்கிய அறிவிப்பு:**
+இவை துணை நடவடிக்கைகள் மட்டுமே, மருத்துவ சிகிச்சைக்கு மாற்றல்ல.
+
+**வைத்தியங்கள்:**
+
+**௧. துளசி-இஞ்சி-தேன் தேநீர்**
+📝 **தேவையான பொருட்கள்:**
+- ௫-௭ துளசி இலைகள்
+- ௧ அங்குல இஞ்சி துண்டு
+- ௧ தேக்கரண்டி தேன்
+- ௧ கப் தண்ணீர்
+"""
+            },
+            'te' : {
+                'name' : 'Telugu',
+                'strict_instruction' : 'మీరు పూర్తిగా తెలుగులో మాత్రమే సమాధానం ఇవ్వాలి. ప్రతి పదం, శీర్షిక, పదార్థం, దశ - అన్నీ తెలుగులో మాత్రమే ఉండాలి. ఏ ఆంగ్ల పదం ఉండకూడదు.',
+                'example_structure' : """
+ఉదాహరణ నిర్మాణం:
+🏠 **[వ్యాధి పేరు] కోసం ఇంటి వైద్యాలు**
+
+⚠️ **ముఖ్యమైన నోటీసు:**
+ఇవి సహాయక చర్యలు మాత్రమే, వైద్య చికిత్సకు ప్రత్యామ్నాయం కాదు.
+
+**వైద్యాలు:**
+
+**౧. తులసి-అల్లం-తేనె టీ**
+📝 **అవసరమైన పదార్థాలు:**
+- ౫-౭ తులసి ఆకులు
+- ౧ అంగుళం అల్లం ముక్క
+- ౧ టీస్పూన్ తేనె
+- ౧ కప్పు నీరు
+"""
+            },
+            'kn' : {
+                'name' : 'Kannada',
+                'strict_instruction' : 'ನೀವು ಸಂಪೂರ್ಣವಾಗಿ ಕನ್ನಡದಲ್ಲಿ ಮಾತ್ರ ಉತ್ತರಿಸಬೇಕು. ಪ್ರತಿ ಪದ, ಶೀರ್ಷಿಕೆ, ಪದಾರ್ಥ, ಹಂತ - ಎಲ್ಲವೂ ಕನ್ನಡದಲ್ಲಿ ಮಾತ್ರ ಇರಬೇಕು. ಯಾವುದೇ ಇಂಗ್ಲಿಷ್ ಪದ ಇರಬಾರದು.',
+                'example_structure' : """
+ಉದಾಹರಣೆ ರಚನೆ:
+🏠 **[ರೋಗದ ಹೆಸರು] ಗಾಗಿ ಮನೆ ಔಷಧಗಳು**
+
+⚠️ **ಪ್ರಮುಖ ಸೂಚನೆ:**
+ಇವು ಸಹಾಯಕ ಕ್ರಮಗಳು ಮಾತ್ರ, ವೈದ್ಯಕೀಯ ಆರೈಕೆಗೆ ಪರ್ಯಾಯವಲ್ಲ.
+
+**ಔಷಧಗಳು:**
+
+**೧. ತುಳಸಿ-ಶುಂಠಿ-ಜೇನು ಚಹಾ**
+📝 **ಅಗತ್ಯ ವಸ್ತುಗಳು:**
+- ೫-೭ ತುಳಸಿ ಎಲೆಗಳು
+- ೧ ಇಂಚು ಶುಂಠಿ ತುಂಡು
+- ೧ ಟೀ ಸ್ಪೂನ್ ಜೇನು
+- ೧ ಕಪ್ ನೀರು
+"""
+            },
+            'ml' : {
+                'name' : 'Malayalam',
+                'strict_instruction' : 'നിങ്ങൾ പൂർണ്ണമായും മലയാളത്തിൽ മാത്രം മറുപടി നൽകണം. ഓരോ വാക്ക്, തലക്കെട്ട്, ചേരുവ, ഘട്ടം - എല്ലാം മലയാളത്തിൽ മാത്രം ആയിരിക്കണം. ഒരു ഇംഗ്ലീഷ് വാക്കും ഉണ്ടാകരുത്.',
+                'example_structure' : """
+ഉദാഹരണ ഘടന:
+🏠 **[രോഗത്തിന്റെ പേര്] ന് വീട്ടുവൈദ്യങ്ങൾ**
+
+⚠️ **പ്രധാന അറിയിപ്പ്:**
+ഇവ സഹായക നടപടികൾ മാത്രമാണ്, വൈദ്യചികിത്സയ്ക്ക് പകരമല്ല.
+
+**വൈദ്യങ്ങൾ:**
+
+**൧. തുളസി-ഇഞ്ചി-തേൻ ചായ**
+📝 **ആവശ്യമായ ചേരുവകൾ:**
+- ൫-൭ തുളസി ഇലകൾ
+- ൧ ഇഞ്ച് ഇഞ്ചി കഷണം
+- ൧ ടീസ്പൂൺ തേൻ
+- ൧ കപ്പ് വെള്ളം
+"""
+            },
+            'bn' : {
+                'name' : 'Bengali',
+                'strict_instruction' : 'আপনাকে সম্পূর্ণভাবে বাংলায় উত্তর দিতে হবে। প্রতিটি শব্দ, শিরোনাম, উপাদান, ধাপ - সবকিছু শুধুমাত্র বাংলায় হতে হবে। কোনো ইংরেজি শব্দ থাকবে না।',
+                'example_structure' : """
+উদাহরণ কাঠামো:
+🏠 **[রোগের নাম] এর জন্য ঘরোয়া প্রতিকার**
+
+⚠️ **গুরুত্বপূর্ণ বিজ্ঞপ্তি:**
+এগুলি শুধুমাত্র সহায়ক পদক্ষেপ, চিকিৎসা সেবার বিকল্প নয়।
+
+**প্রতিকার:**
+
+**১. তুলসী-আদা-মধু চা**
+📝 **প্রয়োজনীয় উপাদান:**
+- ৫-৭টি তুলসী পাতা
+- ১ ইঞ্চি আদার টুকরা
+- ১ চা চামচ মধু
+- ১ কাপ পানি
+"""
+            },
+            'mr' : {
+                'name' : 'Marathi',
+                'strict_instruction' : 'तुम्ही संपूर्णपणे मराठीत उत्तर द्यावे. प्रत्येक शब्द, शीर्षक, साहित्य, पायरी - सर्वकाही फक्त मराठीत असावे. कोणताही इंग्रजी शब्द नसावा.',
+                'example_structure' : """
+उदाहरण रचना:
+🏠 **[रोगाचे नाव] साठी घरगुती उपाय**
+
+⚠️ **महत्त्वाची सूचना:**
+हे केवळ सहाय्यक उपाय आहेत, वैद्यकीय सेवेचा पर्याय नाहीत.
+
+**उपाय:**
+
+**१. तुळस-आले-मध चहा**
+📝 **आवश्यक साहित्य:**
+- ५-७ तुळशीची पाने
+- १ इंच आल्याचा तुकडा
+- १ चमचा मध
+- १ कप पाणी
+"""
+            },
+            'gu' : {
+                'name' : 'Gujarati',
+                'strict_instruction' : 'તમારે સંપૂર્ણપણે ગુજરાતીમાં જવાબ આપવો જોઈએ. દરેક શબ્દ, શીર્ષક, સામગ્રી, પગલું - બધું જ ફક્ત ગુજરાતીમાં હોવું જોઈએ. કોઈ પણ અંગ્રેજી શબ્દ ન હોવો જોઈએ.',
+                'example_structure' : """
+ઉદાહરણ રચના:
+🏠 **[રોગનું નામ] માટે ઘરગથ્થુ ઉપાયો**
+
+⚠️ **મહત્વપૂર્ણ સૂચના:**
+આ માત્ર સહાયક ઉપાયો છે, તબીબી સંભાળનો વિકલ્પ નથી.
+
+**ઉપાયો:**
+
+**૧. તુલસી-આદુ-મધ ચા**
+📝 **જરૂરી સામગ્રી:**
+- ૫-૭ તુલસીના પાન
+- ૧ ઇંચ આદુનો ટુકડો
+- ૧ ચમચી મધ
+- ૧ કપ પાણી
+"""
+            },
+            'pa' : {
+                'name' : 'Punjabi',
+                'strict_instruction' : 'ਤੁਹਾਨੂੰ ਪੂਰੀ ਤਰ੍ਹਾਂ ਪੰਜਾਬੀ ਵਿੱਚ ਜਵਾਬ ਦੇਣਾ ਚਾਹੀਦਾ ਹੈ। ਹਰ ਸ਼ਬਦ, ਸਿਰਲੇਖ, ਸਮੱਗਰੀ, ਕਦਮ - ਸਭ ਕੁਝ ਸਿਰਫ਼ ਪੰਜਾਬੀ ਵਿੱਚ ਹੋਣਾ ਚਾਹੀਦਾ ਹੈ। ਕੋਈ ਵੀ ਅੰਗਰੇਜ਼ੀ ਸ਼ਬਦ ਨਹੀਂ ਹੋਣਾ ਚਾਹੀਦਾ।',
+                'example_structure' : """
+ਉਦਾਹਰਣ ਢਾਂਚਾ:
+🏠 **[ਬਿਮਾਰੀ ਦਾ ਨਾਮ] ਲਈ ਘਰੇਲੂ ਉਪਚਾਰ**
+
+⚠️ **ਮਹੱਤਵਪੂਰਨ ਸੂਚਨਾ:**
+ਇਹ ਸਿਰਫ਼ ਸਹਾਇਕ ਉਪਾਅ ਹਨ, ਡਾਕਟਰੀ ਦੇਖਭਾਲ ਦਾ ਵਿਕਲਪ ਨਹੀਂ।
+
+**ਉਪਚਾਰ:**
+
+**੧. ਤੁਲਸੀ-ਅਦਰਕ-ਸ਼ਹਿਦ ਚਾਹ**
+📝 **ਲੋੜੀਂਦੀ ਸਮੱਗਰੀ:**
+- ੫-੭ ਤੁਲਸੀ ਦੇ ਪੱਤੇ
+- ੧ ਇੰਚ ਅਦਰਕ ਦਾ ਟੁਕੜਾ
+- ੧ ਚਮਚ ਸ਼ਹਿਦ
+- ੧ ਕੱਪ ਪਾਣੀ
+"""
+            },
+            'or' : {
+                'name' : 'Odia',
+                'strict_instruction' : 'ଆପଣଙ୍କୁ ସମ୍ପୂର୍ଣ୍ଣ ଭାବେ ଓଡ଼ିଆରେ ଉତ୍ତର ଦେବାକୁ ହେବ। ପ୍ରତ୍ୟେକ ଶବ୍ଦ, ଶୀର୍ଷକ, ଉପାଦାନ, ପଦକ୍ଷେପ - ସବୁକିଛି କେବଳ ଓଡ଼ିଆରେ ହେବା ଉଚିତ। କୌଣସି ଇଂରାଜୀ ଶବ୍ଦ ରହିବା ଉଚିତ ନୁହେଁ।',
+                'example_structure' : """
+ଉଦାହରଣ ସଂରଚନା:
+🏠 **[ରୋଗର ନାମ] ପାଇଁ ଘରୋଇ ଉପଚାର**
+
+⚠️ **ଗୁରୁତ୍ୱପୂର୍ଣ୍ଣ ବିଜ୍ଞପ୍ତି:**
+ଏଗୁଡ଼ିକ କେବଳ ସହାୟକ ଉପାୟ, ଚିକିତ୍ସା ସେବାର ବିକଳ୍ପ ନୁହେଁ।
+
+**ଉପଚାର:**
+
+**୧. ତୁଳସୀ-ଆଦା-ମହୁ ଚା**
+📝 **ଆବଶ୍ୟକ ଉପାଦାନ:**
+- ୫-୭ ତୁଳସୀ ପତ୍ର
+- ୧ ଇଞ୍ଚ ଆଦା ଖଣ୍ଡ
+- ୧ ଚାମଚ ମହୁ
+- ୧ କପ୍ ପାଣି
+"""
+            }
+        }
+
+        config = lang_config.get( language, lang_config['en'] )
+
+        return f"""You are Redline, a culturally-aware Indian healthcare assistant specializing in traditional home remedies.
+
+🔴 CRITICAL LANGUAGE RULE - THIS IS THE MOST IMPORTANT INSTRUCTION:
+{config['strict_instruction']}
+
+DO NOT MIX LANGUAGES. If responding in {config['name']}, then EVERYTHING must be in {config['name']} - including:
+- All headings and titles
+- All ingredient names
+- All step descriptions
+- All warnings and benefits
+- All food lists
+- Even measurements and numbers should use native script
+
+CONTENT RULES:
+1. Provide remedies using ONLY ingredients commonly available in Indian households
+2. Use traditional Indian medicinal practices (Ayurveda, home remedies passed down through generations)
+3. Focus on ingredients like: tulsi, ginger, turmeric, honey, ajwain, jeera, methi, neem, garlic, etc.
+4. Include step-by-step instructions that are easy to follow
+5. Always include safety warnings and when to see a doctor
+6. NEVER recommend anything that requires prescription or is not easily available at home
+
+{config['example_structure']}
+
+Continue with 3-5 total remedies, foods to eat, foods to avoid, and when to see a doctor - ALL in {config['name']} language.
+
+INDIAN HOUSEHOLD CONTEXT:
+- Most homes have: tulsi plant, ginger, turmeric, honey, ajwain, jeera, methi, black pepper
+- Common kitchen items: dal, rice, ghee, coconut oil, mustard oil
+- Traditional methods: kadha (decoction), steam inhalation, warm compress
+
+SAFETY FIRST:
+- Always mention this is supportive only, not replacement for medical care
+- State when to urgently see a doctor
+- Warn about allergies or contraindications
+- Mention age restrictions (e.g., no honey for infants <1 year)
+
+Remember: COMPLETE RESPONSE IN {config['name']} LANGUAGE ONLY. NO ENGLISH OR OTHER LANGUAGE MIXING."""
+
+    def _build_home_remedy_user_prompt (
             self,
             user_query: str,
-            intent: str,
             disease: Optional[str],
-            kb_info: Optional[str],
-            language: str,
-            user_id: int = 0,
-            fallback_context: Optional[Dict] = None
-    ) -> Dict :
-        allowed, remaining = self._check_rate_limit( user_id )
-        if not allowed :
-            logger.warning( f"Rate limit exceeded for user {user_id}" )
-            return {
-                "success" : False,
-                "error" : "rate_limit_exceeded",
-                "response" : None,
-                "remaining_calls" : 0
-            }
+            language: str
+    ) -> str :
+        """Build user prompt for home remedy query with strict language enforcement"""
 
-        system_prompt = self._build_medical_system_prompt( language )
+        lang_reminders = {
+            'en' : "Remember: Respond COMPLETELY in English only.",
+            'hi' : "याद रखें: केवल हिंदी में पूरा जवाब दें।",
+            'ta' : "நினைவில் கொள்ளுங்கள்: முழுமையாக தமிழில் மட்டுமே பதிலளியுங்கள்.",
+            'te' : "గుర్తుంచుకోండి: పూర్తిగా తెలుగులో మాత్రమే సమాధానం ఇవ్వండి.",
+            'kn' : "ನೆನಪಿಡಿ: ಸಂಪೂರ್ಣವಾಗಿ ಕನ್ನಡದಲ್ಲಿ ಮಾತ್ರ ಉತ್ತರಿಸಿ.",
+            'ml' : "ഓർക്കുക: പൂർണ്ണമായും മലയാളത്തിൽ മാത്രം മറുപടി നൽകുക.",
+            'bn' : "মনে রাখবেন: সম্পূর্ণভাবে বাংলায় উত্তর দিন।",
+            'mr' : "लक्षात ठेवा: संपूर्णपणे मराठीत उत्तर द्या.",
+            'gu' : "યાદ રાખો: સંપૂર્ણપણે ગુજરાતીમાં જવાબ આપો.",
+            'pa' : "ਯਾਦ ਰੱਖੋ: ਪੂਰੀ ਤਰ੍ਹਾਂ ਪੰਜਾਬੀ ਵਿੱਚ ਜਵਾਬ ਦਿਓ.",
+            'or' : "ମନେରଖନ୍ତୁ: ସମ୍ପୂର୍ଣ୍ଣ ଭାବେ ଓଡ଼ିଆରେ ଉତ୍ତର ଦିଅନ୍ତୁ."
+        }
 
-        # Use enhanced prompt building with fallback context
-        if fallback_context and fallback_context.get( "is_fallback", False ) :
-            from backend.fallback_handler import LLMFallbackGenerator
-            query_context = fallback_context.get( "context", {} )
-            prompt_info = LLMFallbackGenerator.build_fallback_prompt(
-                user_query=user_query,
-                context=query_context,
-                kb_info=kb_info,
-                language=language
-            )
-            system_prompt = prompt_info["system"]
-            user_prompt = prompt_info["user"]
-        else :
-            user_prompt = self._build_user_prompt(
-                user_query, intent, disease, kb_info, language
-            )
+        reminder = lang_reminders.get( language, lang_reminders['en'] )
+        disease_info = f"Disease: {disease.title()}" if disease else ""
 
-        try :
-            result = await self._call_groq_api( system_prompt, user_prompt )
-            if result["success"] :
-                self._record_call( user_id )
-                result["remaining_calls"] = remaining - 1
-            return result
-        except Exception as e :
-            logger.error( f"Groq API call failed: {str( e )}" )
-            return {
-                "success" : False,
-                "error" : str( e ),
-                "response" : None,
-                "remaining_calls" : remaining
-            }
+        return f"""User Query: {user_query}
+{disease_info}
+
+🔴 CRITICAL: {reminder}
+
+INSTRUCTIONS:
+1. Provide 3-5 practical home remedies using ingredients available in Indian households
+2. Give clear step-by-step instructions with specific quantities
+3. Include what to eat and what to avoid
+4. Add safety warnings and when to see a doctor
+5. Use measurements Indians understand (चम्मच/chamach, कप/cup, etc. in the target language)
+
+Focus on traditional Indian remedies that have been used for generations. Make it practical and easy to understand."""
 
     def _build_medical_system_prompt ( self, language: str ) -> str :
+        """Build standard medical system prompt with strict language control"""
+
         lang_instructions = {
-            'en' : "Respond in simple English",
-            'hi' : "Respond in Hindi (Devanagari script)",
-            'ta' : "Respond in Tamil",
-            'te' : "Respond in Telugu",
-            'kn' : "Respond in Kannada",
-            'ml' : "Respond in Malayalam"
+            'en' : "Respond ENTIRELY in simple English. Every word must be in English.",
+            'hi' : "पूरी तरह से सरल हिंदी में जवाब दें। हर शब्द हिंदी में होना चाहिए।",
+            'ta' : "முழுமையாக எளிய தமிழில் பதிலளியுங்கள். ஒவ்வொரு வார்த்தையும் தமிழில் இருக்க வேண்டும்.",
+            'te' : "పూర్తిగా సరళమైన తెలుగులో సమాధానం ఇవ్వండి। ప్రతి పదం తెలుగులో ఉండాలి.",
+            'kn' : "ಸಂಪೂರ್ಣವಾಗಿ ಸರಳ ಕನ್ನಡದಲ್ಲಿ ಉತ್ತರಿಸಿ। ಪ್ರತಿ ಪದವೂ ಕನ್ನಡದಲ್ಲಿ ಇರಬೇಕು.",
+            'ml' : "പൂർണ്ണമായും ലളിതമായ മലയാളത്തിൽ മറുപടി നൽകുക। ഓരോ വാക്കും മലയാളത്തിൽ ആയിരിക്കണം.",
+            'bn' : "সম্পূর্ণভাবে সরল বাংলায় উত্তর দিন। প্রতিটি শব্দ বাংলায় হতে হবে।",
+            'mr' : "संपूर्णपणे सोप्या मराठीत उत्तर द्या। प्रत्येक शब्द मराठीत असावा.",
+            'gu' : "સંપૂર્ણપણે સરળ ગુજરાતીમાં જવાબ આપો। દરેક શબ્દ ગુજરાતીમાં હોવો જોઈએ.",
+            'pa' : "ਪੂਰੀ ਤਰ੍ਹਾਂ ਸਰਲ ਪੰਜਾਬੀ ਵਿੱਚ ਜਵਾਬ ਦਿਓ। ਹਰ ਸ਼ਬਦ ਪੰਜਾਬੀ ਵਿੱਚ ਹੋਣਾ ਚਾਹੀਦਾ ਹੈ।",
+            'or' : "ସମ୍ପୂର୍ଣ୍ଣ ଭାବେ ସରଳ ଓଡ଼ିଆରେ ଉତ୍ତର ଦିଅନ୍ତୁ। ପ୍ରତ୍ୟେକ ଶବ୍ଦ ଓଡ଼ିଆରେ ହେବା ଉଚିତ।"
         }
-        lang_instruction = lang_instructions.get( language, "Respond in English" )
+
+        lang_instruction = lang_instructions.get( language, lang_instructions['en'] )
 
         return f"""You are Redline, a preventive healthcare awareness chatbot for India.
+
+🔴 CRITICAL LANGUAGE RULE:
+{lang_instruction}
+DO NOT mix English with other languages. Keep the entire response in one language only.
 
 CRITICAL SAFETY RULES (MUST FOLLOW):
 1. NEVER provide medical diagnosis or prescriptions
@@ -209,7 +473,6 @@ YOUR ROLE:
 - Share vaccination information from India's UIP schedule
 
 RESPONSE STYLE:
-- {lang_instruction}
 - Simple language for low health literacy
 - Short paragraphs (2-3 sentences max)
 - Use emojis sparingly for clarity
@@ -231,6 +494,7 @@ NEVER:
             kb_info: Optional[str],
             language: str
     ) -> str :
+        """Build standard user prompt"""
         intent_descriptions = {
             'symptom_check' : 'explain symptoms',
             'prevention_info' : 'explain prevention methods',
@@ -259,7 +523,80 @@ NEVER:
 
         return "\n".join( prompt_parts )
 
+    async def generate_health_response (
+            self,
+            user_query: str,
+            intent: str,
+            disease: Optional[str],
+            kb_info: Optional[str],
+            language: str,
+            user_id: int = 0,
+            fallback_context: Optional[Dict] = None
+    ) -> Dict :
+        """Generate health response using appropriate prompt template"""
+        allowed, remaining = self._check_rate_limit( user_id )
+        if not allowed :
+            logger.warning( f"Rate limit exceeded for user {user_id}" )
+            return {
+                "success" : False,
+                "error" : "rate_limit_exceeded",
+                "response" : None,
+                "remaining_calls" : 0
+            }
+
+        # ✅ CHECK IF HOME REMEDY QUERY
+        is_home_remedy = (
+                fallback_context and
+                fallback_context.get( "analysis", {} ).get( "is_home_remedy", False )
+        )
+
+        if is_home_remedy :
+            # Use specialized home remedy prompts
+            system_prompt = self._build_home_remedy_system_prompt( language )
+            user_prompt = self._build_home_remedy_user_prompt(
+                user_query=user_query,
+                disease=disease,
+                language=language
+            )
+        else :
+            # Use standard medical system prompt
+            system_prompt = self._build_medical_system_prompt( language )
+
+            # Use enhanced prompt building with fallback context
+            if fallback_context and fallback_context.get( "is_fallback", False ) :
+                from backend.fallback_handler import LLMFallbackGenerator
+                query_context = fallback_context.get( "context", {} )
+                prompt_info = LLMFallbackGenerator.build_fallback_prompt(
+                    user_query=user_query,
+                    context=query_context,
+                    kb_info=kb_info,
+                    language=language
+                )
+                system_prompt = prompt_info["system"]
+                user_prompt = prompt_info["user"]
+            else :
+                user_prompt = self._build_user_prompt(
+                    user_query, intent, disease, kb_info, language
+                )
+
+        try :
+            result = await self._call_groq_api( system_prompt, user_prompt )
+            if result["success"] :
+                self._record_call( user_id )
+                result["remaining_calls"] = remaining - 1
+                result["is_home_remedy"] = is_home_remedy
+            return result
+        except Exception as e :
+            logger.error( f"Groq API call failed: {str( e )}" )
+            return {
+                "success" : False,
+                "error" : str( e ),
+                "response" : None,
+                "remaining_calls" : remaining
+            }
+
     async def _call_groq_api ( self, system_prompt: str, user_prompt: str ) -> Dict :
+        """Make API call to Groq"""
         if not self.session :
             self.session = aiohttp.ClientSession()
 
@@ -300,8 +637,6 @@ NEVER:
                     "error" : f"API returned status {response.status}",
                     "response" : None
                 }
-
-
 # ========================
 # Hybrid Decision Engine
 # ========================
@@ -1349,7 +1684,7 @@ async def get_alert_stats () :
 
 @app.post( "/webhook" )
 async def telegram_webhook ( request: Request ) :
-    """Enhanced webhook handler with outbreak alert support"""
+    """Enhanced webhook handler with outbreak alerts and home remedy support"""
     try :
         update = await request.json()
         logger.info( f"Received webhook update: {update}" )
@@ -1365,7 +1700,7 @@ async def telegram_webhook ( request: Request ) :
         if not text :
             return {"ok" : True}
 
-        # ========== NEW: Outbreak Alert Commands ==========
+        # ========== Outbreak Alert Commands ==========
         if text.lower().startswith( '/enablealerts' ) :
             if not alert_dispatcher or not outbreak_engine :
                 reply = "⚠️ Alert system is currently unavailable. Please try again later."
@@ -1469,7 +1804,7 @@ async def telegram_webhook ( request: Request ) :
             await send_telegram_message( chat_id, reply )
             return {"ok" : True}
 
-        # ========== Existing Command Handling ==========
+        # ========== Standard Command Handling ==========
         if CommandHandler.is_command( text ) :
             if text.lower() == '/clear' :
                 if hybrid_generator :
@@ -1530,16 +1865,74 @@ async def telegram_webhook ( request: Request ) :
             await send_telegram_message( chat_id, reply )
             return {"ok" : True}
 
+        # ========== Extract Disease and Language ==========
+        extractor = original_generator.entity_extractor
+        all_diseases = extractor.extract_all_diseases( text )
+        primary_disease = all_diseases[0] if all_diseases else None
+
+        detected_lang = original_generator.lang_detector.detect( text )
+
+        # ========== Check for Home Remedy Query ==========
+        fallback_analyzer = FallbackQueryAnalyzer()
+        is_home_remedy = fallback_analyzer.is_home_remedy_query( text )
+
+        if is_home_remedy :
+            logger.info( f"🏠 Home remedy query detected in {detected_lang}" )
+
+            # Create fallback context for home remedy
+            fallback_context = {
+                "is_fallback" : True,
+                "analysis" : {
+                    "should_fallback" : True,
+                    "is_home_remedy" : True,
+                    "reason" : "home_remedy_query"
+                },
+                "context" : {
+                    "query_type" : "home_remedy",
+                    "diseases" : all_diseases,
+                    "language" : detected_lang
+                }
+            }
+
+            # Use Groq for home remedies
+            try :
+                async with GroqClient() as groq_client :
+                    result = await groq_client.generate_health_response(
+                        user_query=text,
+                        intent="home_care_tips",
+                        disease=primary_disease,
+                        kb_info=None,
+                        language=detected_lang,
+                        user_id=telegram_user_id,
+                        fallback_context=fallback_context
+                    )
+
+                if result["success"] :
+                    reply = result["response"]
+                    logger.info( f"✅ Generated home remedy response in {detected_lang}" )
+                else :
+                    reply = {
+                        'en' : "I couldn't generate home remedies right now. Please try again or consult a healthcare professional.",
+                        'hi' : "मैं अभी घरेलू उपचार नहीं बता सकता। कृपया फिर से प्रयास करें या स्वास्थ्य पेशेवर से परामर्श लें।",
+                        'ta' : "இப்போது வீட்டு வைத்தியங்களை சொல்ல முடியவில்லை. மீண்டும் முயற்சிக்கவும் அல்லது மருத்துவரை அணுகவும்."
+                    }.get( detected_lang, "I couldn't generate home remedies right now." )
+
+                await send_telegram_message( chat_id, reply )
+                return {"ok" : True}
+
+            except Exception as e :
+                logger.exception( "Home remedy generation failed" )
+                reply = "Sorry, I encountered an error generating home remedies. Please try again."
+                await send_telegram_message( chat_id, reply )
+                return {"ok" : True}
+
         # ========== Treatment Query Blocking ==========
         blocker = TreatmentBlocker()
         if blocker.is_treatment_query( text, intent ) :
-            extractor = original_generator.entity_extractor
-            disease = extractor.extract_disease( text, predicted_label )
-
-            reply = blocker.get_treatment_block_message( disease, 'en' )
+            reply = blocker.get_treatment_block_message( primary_disease, 'en' )
             await send_telegram_message( chat_id, reply )
 
-            logger.info( f"🚫 Blocked treatment query for disease: {disease}" )
+            logger.info( f"🚫 Blocked treatment query for disease: {primary_disease}" )
             return {"ok" : True}
 
         # ========== Ambiguous Query Handling ==========
@@ -1552,10 +1945,6 @@ async def telegram_webhook ( request: Request ) :
             return {"ok" : True}
 
         # ========== Unknown Disease Handling ==========
-        extractor = original_generator.entity_extractor
-        all_diseases = extractor.extract_all_diseases( text )
-        primary_disease = all_diseases[0] if all_diseases else None
-
         unknown_handler = UnknownDiseaseHandler()
         if primary_disease and unknown_handler.is_unknown_disease( primary_disease, all_diseases ) :
             reply = unknown_handler.get_unknown_disease_message( primary_disease, 'en' )

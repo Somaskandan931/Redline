@@ -14,6 +14,53 @@ class FallbackQueryAnalyzer :
     """Analyze queries to determine if fallback to LLM is needed"""
 
     @staticmethod
+    def is_home_remedy_query ( text: str ) -> bool :
+        """Detect if user is asking for home remedies"""
+        text_lower = text.lower()
+
+        home_remedy_keywords = [
+            # English
+            'home remedy', 'home remedies', 'home treatment', 'home care',
+            'natural remedy', 'natural cure', 'household remedy',
+            'what can i do at home', 'how to treat at home',
+            'kitchen remedy', 'grandma remedy', 'traditional remedy',
+
+            # Hindi
+            'घरेलू उपचार', 'घरेलू नुस्खे', 'घर पर इलाज', 'देसी उपाय',
+            'प्राकृतिक उपचार', 'दादी माँ के नुस्खे', 'घर में क्या करें',
+
+            # Tamil
+            'வீட்டு வைத்தியம்', 'வீட்டு மருந்து', 'இயற்கை வைத்தியம்',
+            'பாட்டி வைத்தியம்', 'வீட்டில் என்ன செய்வது',
+
+            # Telugu
+            'ఇంటి వైద్యం', 'సహజ చికిత్స', 'ఇంట్లో చికిత్స',
+            'అమ్మమ్మ చికిత్స', 'ఇంట్లో ఏం చేయాలి',
+
+            # Kannada
+            'ಮನೆ ವೈದ್ಯ', 'ನೈಸರ್ಗಿಕ ಚಿಕಿತ್ಸೆ', 'ಮನೆಯಲ್ಲಿ ಚಿಕಿತ್ಸೆ',
+            'ಅಜ್ಜಿ ವೈದ್ಯ',
+
+            # Malayalam
+            'വീട്ടുവൈദ്യം', 'പ്രകൃതി ചികിത്സ', 'വീട്ടിൽ ചികിത്സ',
+
+            # Bengali
+            'ঘরোয়া প্রতিকার', 'প্রাকৃতিক চিকিৎসা', 'ঘরে চিকিৎসা',
+
+            # Marathi
+            'घरगुती उपाय', 'घरगुती उपचार', 'नैसर्गिक उपाय',
+            'आजीचे उपाय',
+
+            # Gujarati
+            'ઘરગથ્થુ ઉપચાર', 'કુદરતી ઉપાય', 'ઘરે સારવાર',
+
+            # Punjabi
+            'ਘਰੇਲੂ ਇਲਾਜ', 'ਕੁਦਰਤੀ ਉਪਚਾਰ', 'ਘਰ ਵਿੱਚ ਇਲਾਜ'
+        ]
+
+        return any( keyword in text_lower for keyword in home_remedy_keywords )
+
+    @staticmethod
     def should_fallback_to_llm (
             user_query: str,
             extracted_diseases: List[str],
@@ -30,108 +77,19 @@ class FallbackQueryAnalyzer :
             "should_fallback" : False,
             "reason" : "",
             "confidence" : model_confidence,
-            "details" : {}
+            "details" : {},
+            "is_home_remedy" : False
         }
 
         query_lower = user_query.lower()
 
-        # 1. Disease not in KB
-        if extracted_diseases and not kb_has_disease :
+        # ✅ NEW: Check for home remedy queries
+        if FallbackQueryAnalyzer.is_home_remedy_query( user_query ) :
             analysis["should_fallback"] = True
-            analysis["reason"] = f"Disease(s) {extracted_diseases} not in knowledge base"
-            analysis["details"]["missing_diseases"] = extracted_diseases
+            analysis["is_home_remedy"] = True
+            analysis["reason"] = "home_remedy_query"
+            analysis["details"]["query_type"] = "home_remedy"
             return analysis
-
-        # 2. Very low confidence
-        if model_confidence < 0.3 :
-            analysis["should_fallback"] = True
-            analysis["reason"] = f"Very low model confidence ({model_confidence:.2f})"
-            analysis["details"]["confidence_threshold"] = 0.3
-            return analysis
-
-        # 3. Complex medical terminology
-        medical_terms = [
-            'complication', 'prognosis', 'diagnosis', 'etiology',
-            'pathogenesis', 'epidemiology', 'pathophysiology', 'comorbid',
-            'differential diagnosis', 'clinical presentation', 'risk factor',
-            'जटिलता', 'पूर्वानुमान', 'निदान', 'कारण विज्ञान', 'रोगजनन',
-            'மருத்துவ நோய்', 'நோய் கண்டறிதல்', 'நோய் முன்னறிவிப்பு'
-        ]
-
-        found_terms = [term for term in medical_terms if term in query_lower]
-        if found_terms :
-            analysis["should_fallback"] = True
-            analysis["reason"] = f"Complex medical terminology detected: {', '.join( found_terms[:3] )}"
-            analysis["details"]["medical_terms"] = found_terms
-            return analysis
-
-        # 4. Comparison queries
-        comparison_patterns = [
-            r'difference between.*and',
-            r'compare.*with',
-            r'vs\.',
-            r'versus',
-            r'which is better',
-            r'अंतर', 'तुलना', 'वीएस',
-            'வேறுபாடு', 'ஒப்பிடு', 'எது நல்லது'
-        ]
-
-        for pattern in comparison_patterns :
-            if re.search( pattern, query_lower, re.IGNORECASE ) :
-                analysis["should_fallback"] = True
-                analysis["reason"] = "Comparison query detected"
-                analysis["details"]["query_type"] = "comparison"
-                return analysis
-
-        # 5. Procedural/How-to queries
-        procedural_keywords = [
-            'how to', 'how do i', 'steps to', 'procedure', 'process',
-            'step by step', 'instructions', 'guide', 'tutorial',
-            'कैसे', 'प्रक्रिया', 'चरण', 'निर्देश',
-            'எப்படி', 'படிநிலை', 'வழிமுறை', 'அறிவுறுத்தல்'
-        ]
-
-        found_procedural = [kw for kw in procedural_keywords if kw in query_lower]
-        if found_procedural :
-            analysis["should_fallback"] = True
-            analysis["reason"] = "Procedural/how-to query detected"
-            analysis["details"]["procedural_keywords"] = found_procedural
-            return analysis
-
-        # 6. Very specific symptom queries
-        specific_symptoms = [
-            'sharp pain', 'stabbing pain', 'throbbing', 'radiating',
-            'sudden onset', 'gradual onset', 'worsening', 'improving',
-            'comes and goes', 'intermittent', 'constant', 'severe',
-            'mild', 'moderate', 'localized', 'generalized',
-            'तेज दर्द', 'चुभन', 'धड़कन', 'अचानक', 'धीरे-धीरे',
-            'கூர்மையான வலி', 'துளைக்கும் வலி', 'துடிப்பு', 'திடீர்'
-        ]
-
-        found_symptoms = [sym for sym in specific_symptoms if sym in query_lower]
-        if found_symptoms :
-            analysis["should_fallback"] = True
-            analysis["reason"] = "Specific symptom description detected"
-            analysis["details"]["specific_symptoms"] = found_symptoms
-            return analysis
-
-        # 7. Multiple conditions/questions
-        question_count = query_lower.count( '?' )
-        if question_count > 1 :
-            analysis["should_fallback"] = True
-            analysis["reason"] = f"Multiple questions detected ({question_count})"
-            analysis["details"]["question_count"] = question_count
-            return analysis
-
-        # 8. Long/complex queries
-        word_count = len( query_lower.split() )
-        if word_count > 30 :
-            analysis["should_fallback"] = True
-            analysis["reason"] = f"Complex/long query ({word_count} words)"
-            analysis["details"]["word_count"] = word_count
-            return analysis
-
-        return analysis
 
     @staticmethod
     def extract_query_context ( user_query: str, diseases: List[str] ) -> Dict :
